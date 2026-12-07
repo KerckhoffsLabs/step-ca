@@ -150,6 +150,9 @@ step certificate create "$CA_NAME Intermediate CA" intermediate_ca.crt \
   --not-after "$INT_NOT_AFTER"
 ```
 
+The intermediate has no CRL address: nothing publishes a CRL signed by the root
+([architecture.md](architecture.md#scope)).
+
 ## 3B. Path B: intermediate signed by an existing root
 
 Create a certificate signing request (CSR) signed by the intermediate key in KMS:
