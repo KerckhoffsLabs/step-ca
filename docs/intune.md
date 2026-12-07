@@ -5,17 +5,6 @@ are. It builds on a running production CA ([production-aws.md](production-aws.md
 whole flow locally without Microsoft first, see
 [local-development.md](local-development.md#scep-with-the-intune-mock).
 
-> This guide hasn't been run against AWS and a real Intune tenant yet. The enrollment flow itself
-> (the SCEP-only Service, the provisioner and webhooks, the bridge
-> chart with mTLS, the bridge's certificate from cert-manager and step-issuer, renewed and reloaded
-> without a restart) has been run end to end on minikube with the Intune mock, and the local
-> walkthrough (everything but cert-manager and step-issuer) again on Floci's emulated EKS, with the
-> RA key mounted from Floci's Secrets Manager by the Secrets Store CSI Driver. Not run yet on AWS:
-> Secrets Manager with the CSI driver, ACM and the ALB (both have run on Floci), the Entra app and
-> the Intune profiles. The revocation CronJob (step 5) has run on minikube against the Intune mock
-> and step-ca, not yet on Floci or against a real tenant.
-> Expect to adjust details on the first run.
-
 ## How it works
 
 ```text
@@ -213,7 +202,7 @@ intermediate: on a Windows device, `certutil -verify -urlfetch` verifies the dev
 against `/crl`, then reports `CRYPT_E_NO_REVOCATION_CHECK` for the intermediate. Anything that
 checks the whole chain by default should reject these certificates until it is configured not to
 require the intermediate's revocation status. Windows NPS, for 802.1X and Wi-Fi with EAP-TLS, is
-one (not tested here).
+one.
 
 Then upgrade:
 

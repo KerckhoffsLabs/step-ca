@@ -92,9 +92,9 @@ chart, [intune.md](intune.md)).
 
 Not covered (yet):
 
-- **Creating the AWS infrastructure** (VPC, EKS, RDS, load balancer controller) with Terraform, CDK
-  or similar. The production guide lists what must exist and only scripts the CA-specific pieces:
-  KMS keys, the IAM role and policies, and the database and user.
+- **Creating the network.** `terraform/eks` creates the cluster and the load balancer controller,
+  and `terraform/step-ca` the CA's keys, IAM role, secrets and database, but both go into a VPC
+  and subnets you provide ([production-aws.md](production-aws.md#prerequisites)).
 - **High availability.** The chart accepts `replicaCount` greater than 1 and step-ca keeps its state
   in PostgreSQL, but only one replica has been tested.
 - **SSH certificates.**
@@ -103,7 +103,7 @@ Not covered (yet):
   Certificates issued by step-ca do carry one (`/crl`, signed by the intermediate). A client that
   checks revocation for the whole chain gets "revocation unknown" for the intermediate: Windows
   fails such a check with `CRYPT_E_NO_REVOCATION_CHECK`, and Windows NPS (802.1X and Wi-Fi with
-  EAP-TLS) runs one by default (not tested here). Check how your clients treat it ([intune.md](intune.md#2-turn-on-scep-the-crl-and-the-pki-hostname)).
+  EAP-TLS) runs one by default. Check how your clients treat it ([intune.md](intune.md#2-turn-on-scep-the-crl-and-the-pki-hostname)).
 
 ## Local versus production
 

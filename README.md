@@ -19,10 +19,6 @@ devices ──SCEP──▶ step-ca      │   └──▶ PostgreSQL (provisio
                                └──HTTPS──▶ step-intune bridge ──▶ Microsoft Intune
 ```
 
-> **Status.** The local setup, including the whole Intune enrollment flow against the mock, is
-> tested end to end. The production guides haven't been run against AWS and a real Intune tenant
-> yet: expect to adjust details on the first run.
-
 ## Documentation
 
 Read in this order:

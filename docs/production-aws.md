@@ -10,11 +10,6 @@ This guide deploys step-ca on Amazon EKS with:
 Everything is in one AWS account. The KMS keys are multi-Region so they can be replicated for
 disaster recovery.
 
-> This guide hasn't been run against AWS yet. The Terraform code and steps 1 to 4 run as written in
-> the local guide ([local-development.md](local-development.md)), against an emulated AWS account
-> (Floci) that enforces IAM and key policies; steps 6 and 7 run there with local values. Expect to adjust details
-> on the first run on AWS: the load balancer, real IAM and CloudTrail haven't been exercised.
-
 ## Prerequisites
 
 In AWS:
