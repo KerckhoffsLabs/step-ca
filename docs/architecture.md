@@ -98,6 +98,12 @@ Not covered (yet):
 - **High availability.** The chart accepts `replicaCount` greater than 1 and step-ca keeps its state
   in PostgreSQL, but only one replica has been tested.
 - **SSH certificates.**
+- **Revocation of the intermediate.** Nothing publishes a CRL signed by the root, so the
+  intermediate certificate carries no CRL address and can't be revoked in a way clients see.
+  Certificates issued by step-ca do carry one (`/crl`, signed by the intermediate). A client that
+  checks revocation for the whole chain gets "revocation unknown" for the intermediate: Windows
+  fails such a check with `CRYPT_E_NO_REVOCATION_CHECK`, and Windows NPS (802.1X and Wi-Fi with
+  EAP-TLS) runs one by default (not tested here). Check how your clients treat it ([intune.md](intune.md#2-turn-on-scep-the-crl-and-the-pki-hostname)).
 
 ## Local versus production
 

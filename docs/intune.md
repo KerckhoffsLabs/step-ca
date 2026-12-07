@@ -206,6 +206,15 @@ two must be exactly the same: a revocation checker ignores a CRL whose address d
 certificate's, and then can't see revocations. Set `crl.idpURL` only if you publish the CRL at
 another address.
 
+This CRL covers the certificates step-ca issues, not the intermediate: no CRL signed by the root
+is published, so the intermediate has no CRL address ([architecture.md](architecture.md#scope)).
+Checking a device certificate's revocation works. A check of the whole chain fails on the
+intermediate: on a Windows device, `certutil -verify -urlfetch` verifies the device certificate
+against `/crl`, then reports `CRYPT_E_NO_REVOCATION_CHECK` for the intermediate. Anything that
+checks the whole chain by default should reject these certificates until it is configured not to
+require the intermediate's revocation status. Windows NPS, for 802.1X and Wi-Fi with EAP-TLS, is
+one (not tested here).
+
 Then upgrade:
 
 ```bash
