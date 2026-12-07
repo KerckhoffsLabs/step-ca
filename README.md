@@ -19,12 +19,6 @@ devices ──SCEP──▶ step-ca      │   └──▶ PostgreSQL (provisio
                                └──HTTPS──▶ step-intune bridge ──▶ Microsoft Intune
 ```
 
-> **Status.** The local setup, including the whole Intune enrollment flow against the mock, is
-> tested end to end. The production guides were run on AWS and a real Intune tenant on
-> 2026-12-07, with a Windows 11 device enrolled in Intune; what that run covered, and what it
-> didn't, is at the top of [production-aws.md](docs/production-aws.md) and
-> [intune.md](docs/intune.md).
-
 ## Documentation
 
 Read in this order:

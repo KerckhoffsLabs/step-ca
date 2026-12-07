@@ -10,15 +10,6 @@ This guide deploys step-ca on Amazon EKS with:
 Everything is in one AWS account. The KMS keys are multi-Region so they can be replicated for
 disaster recovery.
 
-> **Tested on AWS on 2026-12-07**, in ca-central-1: both Terraform modules (EKS 1.34), the
-> ceremony on path A with RSA 2048 keys, step-ca 0.30.2 from its chart, with the load balancer
-> controller's internal Network Load Balancer, and CloudTrail showing step-ca's role signing with
-> the intermediate key while the root key stayed disabled.
->
-> Not tested: private subnets behind NAT (the run used the account's default VPC), a Multi-AZ
-> database, replicating the KMS keys to another Region, path B (an existing root), ECDSA keys,
-> more than one replica, and renewing the intermediate.
-
 ## Prerequisites
 
 In AWS:

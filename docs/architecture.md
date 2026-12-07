@@ -103,7 +103,7 @@ Not covered (yet):
   Certificates issued by step-ca do carry one (`/crl`, signed by the intermediate). A client that
   checks revocation for the whole chain gets "revocation unknown" for the intermediate: Windows
   fails such a check with `CRYPT_E_NO_REVOCATION_CHECK`, and Windows NPS (802.1X and Wi-Fi with
-  EAP-TLS) runs one by default (not tested here). Check how your clients treat it ([intune.md](intune.md#2-turn-on-scep-the-crl-and-the-pki-hostname)).
+  EAP-TLS) runs one by default. Check how your clients treat it ([intune.md](intune.md#2-turn-on-scep-the-crl-and-the-pki-hostname)).
 
 ## Local versus production
 

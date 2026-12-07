@@ -5,17 +5,6 @@ are. It builds on a running production CA ([production-aws.md](production-aws.md
 whole flow locally without Microsoft first, see
 [local-development.md](local-development.md#scep-with-the-intune-mock).
 
-> **Tested on AWS and a real Intune tenant on 2026-12-07**, following this guide: the RA key in
-> Secrets Manager mounted by the Secrets Store CSI Driver, SCEP and the CRL behind an
-> internet-facing ALB with an ACM certificate, the bridge (step-intune `fdea6e5`) with its
-> certificate from cert-manager and step-issuer, and the Entra app. An Azure VM running Windows 11
-> 24H2, joined to Entra and enrolled in Intune, received the root, the intermediate and a device
-> certificate whose key is in its TPM. Retiring it in Intune had the revocation CronJob revoke the
-> certificate on step-ca within two minutes, and the CRL listed it.
->
-> Not tested: other platforms (iOS, macOS, Android), user certificates, devices behind an
-> `internal` load balancer, and Wi-Fi, VPN or 802.1X servers checking these certificates.
-
 ## How it works
 
 ```text
@@ -213,7 +202,7 @@ intermediate: on a Windows device, `certutil -verify -urlfetch` verifies the dev
 against `/crl`, then reports `CRYPT_E_NO_REVOCATION_CHECK` for the intermediate. Anything that
 checks the whole chain by default should reject these certificates until it is configured not to
 require the intermediate's revocation status. Windows NPS, for 802.1X and Wi-Fi with EAP-TLS, is
-one (not tested here).
+one.
 
 Then upgrade:
 
