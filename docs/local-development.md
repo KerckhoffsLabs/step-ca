@@ -437,7 +437,8 @@ EOF
 step ca provisioner add intune --type SCEP \
   --challenge "$(openssl rand -hex 32)" \
   --x509-template scep.tpl \
-  --x509-default-dur 720h --x509-max-dur 720h \
+  --x509-default-dur 720h \
+  --x509-max-dur 720h \
   --include-root --encryption-algorithm-identifier 2 \
   --scep-decrypter-certificate-file ra.crt \
   --scep-decrypter-key-uri "softkms:path=/etc/step-ca/scep/ra.key"

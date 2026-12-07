@@ -247,7 +247,8 @@ certificate go into the database:
 step ca provisioner add intune --type SCEP \
   --challenge "$(openssl rand -hex 32)" \
   --x509-template scep.tpl \
-  --x509-default-dur $DEVICE_CERT_LIFETIME --x509-max-dur $DEVICE_CERT_LIFETIME \
+  --x509-default-dur $DEVICE_CERT_LIFETIME \
+  --x509-max-dur $DEVICE_CERT_LIFETIME \
   --include-root --encryption-algorithm-identifier 2 \
   --scep-decrypter-certificate-file ra.crt \
   --scep-decrypter-key-uri "softkms:path=/etc/step-ca/scep/ra.key"
@@ -267,9 +268,15 @@ step ca provisioner add intune --type SCEP \
   step-ca gives its default, 24 hours, whatever the profile says. Keep the profile's period equal
   to this one, so that its renewal threshold (a percentage of the period) means what it says: with
   20 % and 7 days, devices renew about a day and a half before expiry, so a device offline longer
-  than that loses its certificate. To change the lifetime later:
-  `step ca provisioner update intune --x509-default-dur $DEVICE_CERT_LIFETIME --x509-max-dur $DEVICE_CERT_LIFETIME`;
-  it applies to certificates issued from then on.
+  than that loses its certificate. To change the lifetime later (it applies to certificates
+  issued from then on):
+
+  ```bash
+  step ca provisioner update intune \
+    --x509-default-dur $DEVICE_CERT_LIFETIME \
+    --x509-max-dur $DEVICE_CERT_LIFETIME
+  ```
+
 - `--include-root`: GetCACert returns the root too, which Windows needs to match the root in its
   SCEP profile.
 - `--encryption-algorithm-identifier 2`: AES-256-CBC. Windows rejects the default (DES).
