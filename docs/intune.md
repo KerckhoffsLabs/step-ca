@@ -5,16 +5,16 @@ are. It builds on a running production CA ([production-aws.md](production-aws.md
 whole flow locally without Microsoft first, see
 [local-development.md](local-development.md#scep-with-the-intune-mock).
 
-> This guide hasn't been run against AWS and a real Intune tenant yet. The enrollment flow itself
-> (the SCEP-only Service, the provisioner and webhooks, the bridge
-> chart with mTLS, the bridge's certificate from cert-manager and step-issuer, renewed and reloaded
-> without a restart) has been run end to end on minikube with the Intune mock, and the local
-> walkthrough (everything but cert-manager and step-issuer) again on Floci's emulated EKS, with the
-> RA key mounted from Floci's Secrets Manager by the Secrets Store CSI Driver. Not run yet on AWS:
-> Secrets Manager with the CSI driver, ACM and the ALB (both have run on Floci), the Entra app and
-> the Intune profiles. The revocation CronJob (step 5) has run on minikube against the Intune mock
-> and step-ca, not yet on Floci or against a real tenant.
-> Expect to adjust details on the first run.
+> **Tested on AWS and a real Intune tenant on 2026-12-07**, following this guide: the RA key in
+> Secrets Manager mounted by the Secrets Store CSI Driver, SCEP and the CRL behind an
+> internet-facing ALB with an ACM certificate, the bridge (step-intune `fdea6e5`) with its
+> certificate from cert-manager and step-issuer, and the Entra app. An Azure VM running Windows 11
+> 24H2, joined to Entra and enrolled in Intune, received the root, the intermediate and a device
+> certificate whose key is in its TPM. Retiring it in Intune had the revocation CronJob revoke the
+> certificate on step-ca within two minutes, and the CRL listed it.
+>
+> Not tested: other platforms (iOS, macOS, Android), user certificates, devices behind an
+> `internal` load balancer, and Wi-Fi, VPN or 802.1X servers checking these certificates.
 
 ## How it works
 

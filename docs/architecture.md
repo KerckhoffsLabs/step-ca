@@ -92,9 +92,9 @@ chart, [intune.md](intune.md)).
 
 Not covered (yet):
 
-- **Creating the AWS infrastructure** (VPC, EKS, RDS, load balancer controller) with Terraform, CDK
-  or similar. The production guide lists what must exist and only scripts the CA-specific pieces:
-  KMS keys, the IAM role and policies, and the database and user.
+- **Creating the network.** `terraform/eks` creates the cluster and the load balancer controller,
+  and `terraform/step-ca` the CA's keys, IAM role, secrets and database, but both go into a VPC
+  and subnets you provide ([production-aws.md](production-aws.md#prerequisites)).
 - **High availability.** The chart accepts `replicaCount` greater than 1 and step-ca keeps its state
   in PostgreSQL, but only one replica has been tested.
 - **SSH certificates.**
