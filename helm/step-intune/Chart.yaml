@@ -4,4 +4,4 @@ description: step-intune, the bridge that validates step-ca SCEP enrollments aga
 type: application
 version: 0.1.0
 # The step-intune commit built by images/step-intune.
-appVersion: "9c7ecf6"
+appVersion: "c7d069c"
