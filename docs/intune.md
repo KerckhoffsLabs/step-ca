@@ -135,10 +135,15 @@ Work in the PKI directory from pki-setup.md (`cd $PKI`) and set:
 PKI_HOST=pki.example.com
 CRL_URL=http://$PKI_HOST/crl
 KMS="awskms:region=$AWS_REGION"
+DEVICE_CERT_LIFETIME=8760h   # 168h (7 days), 720h (30 days), 8760h (a year), ...
 ```
 
 `CRL_URL` is the certificate revocation list's address. It goes into every certificate, so the
 hostname has to stay the same for their whole lifetime.
+
+`DEVICE_CERT_LIFETIME` is how long device certificates last, in hours. Choose it with the SCEP
+profile in Intune: set the profile's validity period to the same value (see `--x509-default-dur`
+below).
 
 ## 1. The RA certificate and key
 
@@ -242,7 +247,7 @@ certificate go into the database:
 step ca provisioner add intune --type SCEP \
   --challenge "$(openssl rand -hex 32)" \
   --x509-template scep.tpl \
-  --x509-default-dur 8760h --x509-max-dur 8760h \
+  --x509-default-dur $DEVICE_CERT_LIFETIME --x509-max-dur $DEVICE_CERT_LIFETIME \
   --include-root --encryption-algorithm-identifier 2 \
   --scep-decrypter-certificate-file ra.crt \
   --scep-decrypter-key-uri "softkms:path=/etc/step-ca/scep/ra.key"
@@ -257,11 +262,13 @@ step ca provisioner add intune --type SCEP \
 - `--x509-template`: certificates carry the CRL's address. Without `crl.enabled`, leave it out.
   On an existing provisioner: `step ca provisioner update intune --x509-template scep.tpl`; it
   applies to certificates issued from then on.
-- `--x509-default-dur` and `--x509-max-dur`: device certificates last a year. Intune doesn't send
-  the SCEP profile's validity period to a third-party CA: without these flags step-ca gives its
-  default, 24 hours, whatever the profile says. Keep the profile's period equal to this one, so
-  that its renewal threshold (a percentage of the period) means what it says. On an existing
-  provisioner: `step ca provisioner update intune --x509-default-dur 8760h --x509-max-dur 8760h`;
+- `--x509-default-dur` and `--x509-max-dur`: device certificates last `$DEVICE_CERT_LIFETIME`.
+  Intune doesn't send the SCEP profile's validity period to a third-party CA: without these flags
+  step-ca gives its default, 24 hours, whatever the profile says. Keep the profile's period equal
+  to this one, so that its renewal threshold (a percentage of the period) means what it says: with
+  20 % and 7 days, devices renew about a day and a half before expiry, so a device offline longer
+  than that loses its certificate. To change the lifetime later:
+  `step ca provisioner update intune --x509-default-dur $DEVICE_CERT_LIFETIME --x509-max-dur $DEVICE_CERT_LIFETIME`;
   it applies to certificates issued from then on.
 - `--include-root`: GetCACert returns the root too, which Windows needs to match the root in its
   SCEP profile.
