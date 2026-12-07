@@ -1,10 +1,17 @@
 {{- $host := printf "%s.%s.svc" (include "step-intune.fullname" .) .Release.Namespace -}}
 {{- $port := ternary "" (printf ":%d" (int .Values.service.port)) (eq (int .Values.service.port) 443) -}}
-The scep-intune bridge is starting as {{ include "step-intune.fullname" . }} in namespace {{ .Release.Namespace }}.
+The step-intune bridge is starting as {{ include "step-intune.fullname" . }} in namespace {{ .Release.Namespace }}.
 
 Its certificate must be valid for {{ $host }}. The webhook URLs for the SCEP provisioner are:
   SCEPCHALLENGE  https://{{ $host }}{{ $port }}/validate
   NOTIFYING      https://{{ $host }}{{ $port }}/notify
+{{- if .Values.revoke.enabled }}
+
+Revocations requested by Intune for {{ .Values.revoke.issuerName | quote }} are carried out on
+{{ .Values.revoke.stepca.url }} by the CronJob {{ include "step-intune.fullname" . }}-revoke ({{ .Values.revoke.schedule }}).
+Run it once now:
+  kubectl -n {{ .Release.Namespace }} create job revoke-check --from=cronjob/{{ include "step-intune.fullname" . }}-revoke
+{{- end }}
 {{- if or .Values.intune.authorityHost .Values.intune.graphUrl }}
 
 Microsoft endpoints overridden: authorityHost={{ .Values.intune.authorityHost | default "default" }} graphUrl={{ .Values.intune.graphUrl | default "default" }}.

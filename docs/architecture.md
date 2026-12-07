@@ -34,8 +34,10 @@ account emulated by Floci; only the values differ.
     `/scep/...` and `/crl` and never the admin API. An Application Load Balancer puts it on one
     public PKI hostname, `/scep/...` over HTTPS and `/crl` over plain HTTP only. Devices enroll
     through it, from the internet if needed, while the main Service stays internal;
-  - the **scep-intune bridge** (`images/step-intune`, chart `helm/step-intune`), which step-ca calls
-    over HTTPS to have Intune validate each enrollment.
+  - the **step-intune bridge** (`images/step-intune`, chart `helm/step-intune`), which step-ca calls
+    over HTTPS to have Intune validate each enrollment, and its **revocation CronJob**, which
+    carries out on step-ca the revocations Intune requests, with a JWK provisioner that can only
+    revoke.
 
 ## Where configuration lives
 

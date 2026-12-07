@@ -51,7 +51,7 @@ updates:
       prefix: "chore(deps)"
 
 # Not tracked by Dependabot, so bumped by hand:
-# - step-ca, step-kms-plugin and scep-intune: the version and commit ARGs in images/*/Dockerfile
+# - step-ca, step-kms-plugin and step-intune: the version and commit ARGs in images/*/Dockerfile
 #   (then appVersion in helm/*/Chart.yaml). The Go toolchain comes from the base image's packages
 #   (`apk add go-1.27`).
 # - helm and kubeconform: mise.toml and the versions and sha256 hashes in

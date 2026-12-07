@@ -35,3 +35,15 @@ extraCACerts:
 logging:
   format: text
   level: debug
+
+# Revocations from the mock's queue, carried out on step-ca (docs/local-development.md).
+revoke:
+  enabled: true
+  # The intermediate's common name: pki-setup.md's CA_NAME, "Example Corp", by default.
+  issuerName: Example Corp Intermediate CA
+  stepca:
+    # One of step-ca's ca.dnsNames (helm/step-ca/env/local/values.yaml).
+    url: https://step-ca.kerckhoffslabs.svc
+    caConfigMap: step-ca-certs
+  # The intune-revoke provisioner's encrypted key and password, created by the guide.
+  existingSecret: step-intune-revoke

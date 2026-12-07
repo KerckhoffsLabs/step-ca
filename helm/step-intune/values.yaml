@@ -1,4 +1,5 @@
-# Default values for step-intune, the scep-intune bridge. See docs/intune.md.
+# Default values for step-intune: the bridge (step-intune run) and, optionally, the revocation
+# CronJob (step-intune revoke). See docs/intune.md.
 # Required values have no default; `helm install` fails with a message naming any that are missing.
 #
 # step-ca calls the bridge's /validate and /notify webhooks for each SCEP enrollment; the bridge
@@ -67,6 +68,40 @@ extraCACerts:
 logging:
   format: json
   level: info
+
+# Optional. A CronJob running `step-intune revoke`: it downloads the revocation requests Intune
+# queues for this CA (a device retired or wiped, a profile removed), revokes each certificate on
+# step-ca, and reports the results to Intune. It uses the bridge's Entra credential (secrets) and
+# image. On step-ca, it signs with a JWK provisioner that can only revoke (docs/intune.md).
+revoke:
+  enabled: false
+  schedule: "*/15 * * * *"
+  # Required. The issuing CA's common name, as the bridge reports it to Intune: the intermediate's,
+  # e.g. "<CA name> Intermediate CA". Only this CA's revocation requests are downloaded.
+  issuerName: ""
+  # Requests per run, 1 to 500.
+  maxRequests: 100
+  stepca:
+    # Required. step-ca's https URL; its host must be one of step-ca's ca.dnsNames,
+    # e.g. https://step-ca.<namespace>.svc.
+    url: ""
+    # Required. ConfigMap with step-ca's root certificate: the step-ca chart's <release>-certs.
+    caConfigMap: ""
+    caKey: root_ca.crt
+    provisioner: intune-revoke
+  # Required. Existing Secret with the provisioner's encrypted key (ca.json's encryptedKey) and the
+  # password that decrypts it.
+  existingSecret: ""
+  keyKey: key
+  passwordKey: password
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+      ephemeral-storage: 16Mi
+    limits:
+      memory: 128Mi
+      ephemeral-storage: 64Mi
 
 service:
   port: 443

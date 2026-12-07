@@ -30,12 +30,9 @@ tests:
           path: spec.template.spec.containers[0].env
           content: {name: INTUNE_CLIENT_SECRET, valueFrom: {secretKeyRef: {name: step-intune-secrets, key: client-secret}}}
 
-  - it: mounts the config where the image reads it and the TLS key read-only
+  - it: mounts the TLS key read-only
     template: templates/deployment.yaml
     asserts:
-      - contains:
-          path: spec.template.spec.containers[0].volumeMounts
-          content: {name: config, mountPath: /etc/scep, readOnly: true}
       - contains:
           path: spec.template.spec.containers[0].volumeMounts
           content: {name: tls, mountPath: /etc/step-intune/tls, readOnly: true}
@@ -79,3 +76,13 @@ tests:
     template: templates/deployment.yaml
     asserts:
       - exists: {path: 'spec.template.metadata.annotations["checksum/config"]'}
+
+  - it: runs the bridge with step-intune's run command
+    template: templates/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value: [run, --config, /etc/step-intune/config/config.yaml]
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: config, mountPath: /etc/step-intune/config, readOnly: true}

@@ -1,7 +1,7 @@
 apiVersion: v2
 name: step-intune
-description: scep-intune, the bridge that validates step-ca SCEP enrollments against Microsoft Intune
+description: step-intune, the bridge that validates step-ca SCEP enrollments against Microsoft Intune, and the CronJob that carries out Intune's revocations on step-ca
 type: application
 version: 0.1.0
-# The scep-intune commit built by images/step-intune.
-appVersion: "e5f9700"
+# The step-intune commit built by images/step-intune.
+appVersion: "9c7ecf6"

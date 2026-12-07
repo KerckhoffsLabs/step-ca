@@ -1,0 +1,122 @@
+{{- if .Values.revoke.enabled }}
+{{- include "step-intune.validate" . }}
+# step-intune revoke: carries out the revocations Intune requests, one batch per run. A run that
+# fails loses nothing: Intune sends again the requests it has no result for, at the next run.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "step-intune.fullname" . }}-revoke
+  labels:
+    {{- include "step-intune.labels" . | nindent 4 }}
+    app.kubernetes.io/component: revoke
+spec:
+  schedule: {{ .Values.revoke.schedule | quote }}
+  # One batch at a time: two runs would revoke, and report, the same requests.
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      # The next scheduled run is the retry.
+      backoffLimit: 0
+      activeDeadlineSeconds: 600
+      template:
+        metadata:
+          labels:
+            {{- include "step-intune.selectorLabels" . | nindent 12 }}
+            app.kubernetes.io/component: revoke
+        spec:
+          restartPolicy: Never
+          # The command never talks to the Kubernetes API.
+          automountServiceAccountToken: false
+          {{- with .Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            # Group of the mounted key and password, so the non-root user can read them.
+            fsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: revoke
+              image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              args: [revoke, --config, /etc/step-intune/revoke/revoke.yaml]
+              env:
+                - name: INTUNE_CLIENT_SECRET
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ .Values.secrets.existingSecret }}
+                      key: {{ .Values.secrets.clientSecretKey }}
+                {{- if .Values.extraCACerts.configMap }}
+                # Added to the image's public CAs (SSL_CERT_FILE keeps its default).
+                - name: SSL_CERT_DIR
+                  value: /etc/step-intune/ca
+                {{- end }}
+              securityContext:
+                readOnlyRootFilesystem: true
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: config
+                  mountPath: /etc/step-intune/revoke
+                  readOnly: true
+                - name: revoke-key
+                  mountPath: /etc/step-intune/revoke-key
+                  readOnly: true
+                - name: stepca-root
+                  mountPath: /etc/step-intune/stepca
+                  readOnly: true
+                {{- if .Values.extraCACerts.configMap }}
+                - name: extra-ca
+                  mountPath: /etc/step-intune/ca
+                  readOnly: true
+                {{- end }}
+              {{- with .Values.revoke.resources }}
+              resources:
+                {{- toYaml . | nindent 16 }}
+              {{- end }}
+          volumes:
+            - name: config
+              configMap:
+                name: {{ include "step-intune.fullname" . }}-revoke
+            # The provisioner's encrypted key and its password: they can revoke any of the CA's
+            # certificates, and issue none (the provisioner's template always fails).
+            - name: revoke-key
+              secret:
+                secretName: {{ .Values.revoke.existingSecret }}
+                defaultMode: 0440
+                items:
+                  - key: {{ .Values.revoke.keyKey }}
+                    path: key
+                  - key: {{ .Values.revoke.passwordKey }}
+                    path: password
+            # step-ca's root, to verify step-ca's TLS certificate.
+            - name: stepca-root
+              configMap:
+                name: {{ .Values.revoke.stepca.caConfigMap }}
+                items:
+                  - key: {{ .Values.revoke.stepca.caKey }}
+                    path: ca.crt
+            {{- with .Values.extraCACerts.configMap }}
+            - name: extra-ca
+              configMap:
+                name: {{ . }}
+                items:
+                  - key: {{ $.Values.extraCACerts.key }}
+                    path: ca.crt
+            {{- end }}
+          {{- with .Values.nodeSelector }}
+          nodeSelector:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.tolerations }}
+          tolerations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+{{- end }}

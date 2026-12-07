@@ -172,8 +172,9 @@ Secrets Manager by the chart (`scep.raKey`) and referenced by path:
 After adding a SCEP provisioner, restart step-ca: it registers `/scep/<provisioner>` only when it
 starts.
 
-For Intune, the whole setup (RA key, SCEP-only endpoint, webhooks, the scep-intune bridge and the
-Intune profiles) is in [intune.md](intune.md).
+For Intune, the whole setup (RA key, SCEP-only endpoint, webhooks, the step-intune bridge, the
+revocation CronJob and its revoke-only provisioner, and the Intune profiles) is in
+[intune.md](intune.md).
 
 ## Where this state lives
 

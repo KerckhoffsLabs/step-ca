@@ -8,7 +8,7 @@
 A private certificate authority based on [step-ca](https://smallstep.com/docs/step-ca/), running on
 Kubernetes with its keys in AWS KMS and its data in PostgreSQL. Optionally, Microsoft
 Intune-managed devices get certificates from it over SCEP, through the
-[scep-intune](https://github.com/KerckhoffsLabs/scep-intune) bridge.
+[step-intune](https://github.com/KerckhoffsLabs/step-intune) bridge.
 
 The same Helm charts run in production on AWS and locally, on an AWS account emulated by Floci
 (EKS, KMS, RDS) with an Intune mock; only the values differ.
@@ -16,7 +16,7 @@ The same Helm charts run in production on AWS and locally, on an AWS account emu
 ```text
 admins, services ──HTTPS──▶ step-ca ──▶ AWS KMS (CA keys: sign only, never exported)
 devices ──SCEP──▶ step-ca      │   └──▶ PostgreSQL (provisioners, admins, issued certificates)
-                               └──HTTPS──▶ scep-intune bridge ──▶ Microsoft Intune
+                               └──HTTPS──▶ step-intune bridge ──▶ Microsoft Intune
 ```
 
 > **Status.** The local setup, including the whole Intune enrollment flow against the mock, is
@@ -37,7 +37,7 @@ Read in this order:
    - [production-aws.md](docs/production-aws.md): EKS, AWS KMS and RDS for PostgreSQL.
 4. [administration.md](docs/administration.md): managing admins and provisioners on a running CA.
 5. [intune.md](docs/intune.md), if Intune-managed devices need certificates: SCEP enrollment
-   through the scep-intune bridge.
+   through the step-intune bridge.
    [local-development.md](docs/local-development.md#scep-with-the-intune-mock) runs the same flow
    locally against an Intune mock.
 
@@ -53,7 +53,7 @@ in this repository have a placeholder image (`ghcr.io/OWNER/REPO/...`): set `ima
 ```text
 images/
   step-ca/        hardened step-ca image: static, non-root, with step-kms-plugin
-  step-intune/    the scep-intune bridge
+  step-intune/    the step-intune bridge
   intune-mock/    Intune mock, for local development and CI only (never published)
 helm/
   step-ca/        Helm chart for step-ca

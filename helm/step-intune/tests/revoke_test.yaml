@@ -1,0 +1,174 @@
+suite: revocation CronJob
+templates:
+  - templates/cronjob-revoke.yaml
+  - templates/configmap-revoke.yaml
+values:
+  - values/minimal.yaml
+set:
+  revoke.issuerName: Example Intermediate CA
+  revoke.stepca.url: https://step-ca.pki.svc
+  revoke.stepca.caConfigMap: step-ca-certs
+  revoke.existingSecret: step-intune-revoke
+tests:
+  - it: is off by default
+    set: {revoke.enabled: false}
+    asserts:
+      - template: templates/cronjob-revoke.yaml
+        hasDocuments: {count: 0}
+      - template: templates/configmap-revoke.yaml
+        hasDocuments: {count: 0}
+
+  - it: runs one batch every 15 minutes, never two at once, and retries at the next run
+    set: {revoke.enabled: true}
+    template: templates/cronjob-revoke.yaml
+    asserts:
+      - isKind: {of: CronJob}
+      - equal: {path: metadata.name, value: RELEASE-NAME-step-intune-revoke}
+      - equal: {path: spec.schedule, value: "*/15 * * * *"}
+      - equal: {path: spec.concurrencyPolicy, value: Forbid}
+      - equal: {path: spec.jobTemplate.spec.backoffLimit, value: 0}
+      - equal: {path: spec.jobTemplate.spec.activeDeadlineSeconds, value: 600}
+      - equal: {path: spec.jobTemplate.spec.template.spec.restartPolicy, value: Never}
+      - equal: {path: spec.jobTemplate.spec.template.spec.automountServiceAccountToken, value: false}
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.containers[0].args
+          value: [revoke, --config, /etc/step-intune/revoke/revoke.yaml]
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.containers[0].image
+          value: ghcr.io/OWNER/REPO/step-intune:1.0.0
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.securityContext
+          value: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.containers[0].securityContext
+          value: {readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+
+  - it: uses the bridge's Entra client secret, and no webhook secret
+    set: {revoke.enabled: true}
+    template: templates/cronjob-revoke.yaml
+    asserts:
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          value: [{name: INTUNE_CLIENT_SECRET, valueFrom: {secretKeyRef: {name: step-intune-secrets, key: INTUNE_CLIENT_SECRET}}}]
+
+  - it: mounts its config, the provisioner's key and password, and step-ca's root
+    set: {revoke.enabled: true}
+    template: templates/cronjob-revoke.yaml
+    asserts:
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.volumes
+          value:
+            - {name: config, configMap: {name: RELEASE-NAME-step-intune-revoke}}
+            - name: revoke-key
+              secret:
+                secretName: step-intune-revoke
+                defaultMode: 0440
+                items: [{key: key, path: key}, {key: password, path: password}]
+            - {name: stepca-root, configMap: {name: step-ca-certs, items: [{key: root_ca.crt, path: ca.crt}]}}
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.containers[0].volumeMounts
+          value:
+            - {name: config, mountPath: /etc/step-intune/revoke, readOnly: true}
+            - {name: revoke-key, mountPath: /etc/step-intune/revoke-key, readOnly: true}
+            - {name: stepca-root, mountPath: /etc/step-intune/stepca, readOnly: true}
+
+  - it: uses other key names in the Secret and ConfigMap
+    set: {revoke.enabled: true, revoke.keyKey: encryptedKey, revoke.passwordKey: pw, revoke.stepca.caKey: root.pem}
+    template: templates/cronjob-revoke.yaml
+    asserts:
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.volumes
+          content:
+            name: revoke-key
+            secret: {secretName: step-intune-revoke, defaultMode: 0440, items: [{key: encryptedKey, path: key}, {key: pw, path: password}]}
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.volumes
+          content: {name: stepca-root, configMap: {name: step-ca-certs, items: [{key: root.pem, path: ca.crt}]}}
+
+  - it: trusts the extra CA certificates, as the bridge does
+    set: {revoke.enabled: true, extraCACerts.configMap: step-ca-certs}
+    template: templates/cronjob-revoke.yaml
+    asserts:
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content: {name: SSL_CERT_DIR, value: /etc/step-intune/ca}
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].volumeMounts
+          content: {name: extra-ca, mountPath: /etc/step-intune/ca, readOnly: true}
+
+  - it: takes another schedule, batch size and provisioner
+    set: {revoke.enabled: true, revoke.schedule: "0 * * * *", revoke.maxRequests: 500, revoke.stepca.provisioner: revoker}
+    asserts:
+      - template: templates/cronjob-revoke.yaml
+        equal: {path: spec.schedule, value: "0 * * * *"}
+      - template: templates/configmap-revoke.yaml
+        matchRegex: {path: 'data["revoke.yaml"]', pattern: 'max_requests: 500'}
+      - template: templates/configmap-revoke.yaml
+        matchRegex: {path: 'data["revoke.yaml"]', pattern: 'provisioner: revoker'}
+
+  - it: writes the revoke command's config, with no secret in it
+    set: {revoke.enabled: true}
+    template: templates/configmap-revoke.yaml
+    asserts:
+      - equal: {path: metadata.name, value: RELEASE-NAME-step-intune-revoke}
+      - equal:
+          path: data["revoke.yaml"]
+          value: |
+            intune:
+              caller_info: step-ca-scep
+              client_id: 66666666-7777-8888-9999-000000000000
+              tenant_id: 11111111-2222-3333-4444-555555555555
+            logging:
+              format: json
+              level: info
+              output: stdout
+            revoke:
+              issuer_name: Example Intermediate CA
+              max_requests: 100
+              stepca:
+                key_file: /etc/step-intune/revoke-key/key
+                password_file: /etc/step-intune/revoke-key/password
+                provisioner: intune-revoke
+                root: /etc/step-intune/stepca/ca.crt
+                url: https://step-ca.pki.svc
+
+  - it: points at the same Microsoft endpoints as the bridge
+    set: {revoke.enabled: true, intune.authorityHost: "https://intune-mock.default.svc:8443/", intune.graphUrl: "https://intune-mock.default.svc:8443/"}
+    template: templates/configmap-revoke.yaml
+    asserts:
+      - matchRegex: {path: 'data["revoke.yaml"]', pattern: 'authority_host: https://intune-mock.default.svc:8443/'}
+      - matchRegex: {path: 'data["revoke.yaml"]', pattern: 'graph_url: https://intune-mock.default.svc:8443/'}
+
+  - it: requires the issuing CA's name
+    set: {revoke.enabled: true, revoke.issuerName: ""}
+    template: templates/cronjob-revoke.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: "revoke.issuerName is required with revoke.enabled: the issuing CA's common name, e.g. \"<CA name> Intermediate CA\" (docs/intune.md)"
+
+  - it: requires step-ca's URL
+    set: {revoke.enabled: true, revoke.stepca.url: ""}
+    template: templates/cronjob-revoke.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: "revoke.stepca.url is required with revoke.enabled: step-ca's https URL, on one of its ca.dnsNames (docs/intune.md)"
+
+  - it: requires step-ca's root
+    set: {revoke.enabled: true, revoke.stepca.caConfigMap: ""}
+    template: templates/cronjob-revoke.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: "revoke.stepca.caConfigMap is required with revoke.enabled: the ConfigMap with step-ca's root certificate, e.g. step-ca-certs"
+
+  - it: requires the provisioner's Secret
+    set: {revoke.enabled: true, revoke.existingSecret: ""}
+    template: templates/cronjob-revoke.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: "revoke.existingSecret is required with revoke.enabled: the Secret with the intune-revoke provisioner's encrypted key and password (docs/intune.md)"
+
+  - it: refuses a step-ca URL that isn't https
+    set: {revoke.enabled: true, revoke.stepca.url: "http://step-ca.pki.svc"}
+    template: templates/cronjob-revoke.yaml
+    asserts:
+      - failedTemplate: {}

@@ -1,0 +1,15 @@
+{{- if .Values.revoke.enabled }}
+{{- include "step-intune.validate" . }}
+# The revoke command's config, apart from the bridge's so that changing it doesn't restart the
+# bridge. Each run of the CronJob reads it afresh.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "step-intune.fullname" . }}-revoke
+  labels:
+    {{- include "step-intune.labels" . | nindent 4 }}
+    app.kubernetes.io/component: revoke
+data:
+  revoke.yaml: |
+    {{- include "step-intune.revokeConfig" . | nindent 4 }}
+{{- end }}

@@ -33,6 +33,18 @@ clientAuth:
   caConfigMap: step-ca-certs
   dnsNames: [ca.internal.example.com]
 
+# Carry out the revocations Intune requests (a device retired or wiped, a profile removed), every
+# 15 minutes, with the intune-revoke provisioner (docs/intune.md).
+revoke:
+  enabled: true
+  # The intermediate's common name: "<CA_NAME> Intermediate CA" from pki-setup.md.
+  issuerName: Example Corp Intermediate CA
+  stepca:
+    # One of step-ca's ca.dnsNames.
+    url: https://ca.internal.example.com
+    caConfigMap: step-ca-certs
+  existingSecret: step-intune-revoke
+
 # Spread the two bridges over nodes.
 affinity:
   podAntiAffinity:

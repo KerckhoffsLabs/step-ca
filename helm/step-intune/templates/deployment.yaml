@@ -38,6 +38,7 @@ spec:
         - name: step-intune
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [run, --config, /etc/step-intune/config/config.yaml]
           ports:
             - name: https
               containerPort: 8443
@@ -83,7 +84,7 @@ spec:
             periodSeconds: 10
           volumeMounts:
             - name: config
-              mountPath: /etc/scep
+              mountPath: /etc/step-intune/config
               readOnly: true
             - name: tls
               mountPath: /etc/step-intune/tls

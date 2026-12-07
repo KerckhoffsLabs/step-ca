@@ -27,9 +27,9 @@ In scope:
 
 Out of scope:
 
-- vulnerabilities in step-ca, step-kms-plugin, scep-intune, cert-manager, step-issuer, External
+- vulnerabilities in step-ca, step-kms-plugin, step-intune, cert-manager, step-issuer, External
   Secrets, Kubernetes, AWS services or Microsoft Intune: report those to their maintainers
-  (scep-intune has its own [security policy](https://github.com/KerckhoffsLabs/scep-intune/blob/main/SECURITY.md)).
+  (step-intune has its own [security policy](https://github.com/KerckhoffsLabs/step-intune/blob/main/SECURITY.md)).
   A vulnerable version pinned here that this project should move off is in scope;
 - the local development setup (`docs/dev/`, the charts' `env/local/` values, `images/intune-mock`),
   which uses fake credentials and a mock that accepts any challenge by design and is never

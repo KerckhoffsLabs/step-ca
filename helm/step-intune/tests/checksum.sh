@@ -9,4 +9,10 @@ b="$(sum --set intune.graphUrl=https://graph.microsoft.us/)"
 c="$(sum)"
 [[ "$a" == "$c" ]] || { echo "FAIL: checksum is not stable across identical renders"; exit 1; }
 [[ "$a" != "$b" ]] || { echo "FAIL: checksum did not change when intune.graphUrl changed"; exit 1; }
-echo "PASS: checksum stable and changes with config.yaml"
+# The revoke command's settings live in their own ConfigMap: changing them doesn't restart the bridge.
+r=(--set revoke.enabled=true --set revoke.issuerName=X --set revoke.stepca.url=https://step-ca.pki.svc
+  --set revoke.stepca.caConfigMap=step-ca-certs --set revoke.existingSecret=step-intune-revoke)
+d="$(sum "${r[@]}")"
+e="$(sum "${r[@]}" --set revoke.maxRequests=500)"
+[[ "$a" == "$d" && "$d" == "$e" ]] || { echo "FAIL: the revoke settings changed the bridge's checksum"; exit 1; }
+echo "PASS: checksum stable, changes with config.yaml, and not with the revoke settings"

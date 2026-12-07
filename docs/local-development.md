@@ -283,8 +283,8 @@ Next: [administration.md](administration.md) shows how to add admins and provisi
 ## SCEP with the Intune mock
 
 This runs the whole Intune enrollment flow locally, without Microsoft: step-ca's SCEP provisioner,
-the scep-intune bridge (`helm/step-intune`), and the **Intune mock** (`docs/dev/intune-mock.yaml`)
-standing in for Entra ID and Intune. A SCEP client (`scepclient`, pinned in `mise.toml`) plays the
+the step-intune bridge (`helm/step-intune`) and its revocation CronJob, and the **Intune mock**
+(`docs/dev/intune-mock.yaml`) standing in for Entra ID and Intune. A SCEP client (`scepclient`, pinned in `mise.toml`) plays the
 device, from your machine, through the PKI hostname `pki.kerckhoffslabs.local`. It's the
 production setup from [intune.md](intune.md), except for the mock, the certificates issued by hand
 and the bridge's Secrets created with `kubectl`.
@@ -450,6 +450,19 @@ The provisioner stores only the path of the RA key, which step-ca reads from the
 The random `--challenge` is a safety net: without a challenge webhook, step-ca would otherwise
 accept an empty challenge ([intune.md](intune.md#3-scep-provisioner-and-webhooks)).
 
+The revocation CronJob's provisioner, which can only revoke: its certificate template always fails
+([intune.md](intune.md#5-the-revocation-provisioner)). Its key and password go into a Secret in the
+next step:
+
+```bash
+echo '{{ fail "intune-revoke only revokes certificates" }}' > revoke-deny.tpl
+openssl rand -hex 32 | tr -d '\n' > revoke.pass
+step ca provisioner add intune-revoke --type JWK --create \
+  --password-file revoke.pass --x509-template revoke-deny.tpl
+step ca provisioner list | jq -r '.[] | select(.name=="intune-revoke") | .encryptedKey' \
+  | tr -d '\n' > revoke.key
+```
+
 ### 6. Install the bridge
 
 Give the bridge the two webhook secrets. The mock accepts any client secret:
@@ -460,6 +473,8 @@ kubectl create secret generic step-intune-secrets \
   --from-literal=SCEP_VALIDATE_SECRET="$(sed -n 's/^Secret: *//p' webhook-validate.txt)" \
   --from-literal=SCEP_NOTIFY_SECRET="$(sed -n 's/^Secret: *//p' webhook-notify.txt)"
 rm webhook-validate.txt webhook-notify.txt
+kubectl create secret generic step-intune-revoke --from-file=key=revoke.key --from-file=password=revoke.pass
+rm revoke.key revoke.pass
 ```
 
 From the repository root:
@@ -473,6 +488,10 @@ kubectl rollout status deployment/step-intune
 mutual TLS: the bridge answers `/validate` and `/notify` only to step-ca's own certificate
 (`step-ca.kerckhoffslabs.svc`), and its `starting` log line shows `mtls=true`. Its log also warns
 that the Microsoft endpoints aren't Microsoft's: expected here.
+
+It also installs the revocation CronJob, `step-intune-revoke`, which runs every 15 minutes against
+the mock and step-ca. Its `revoke.issuerName` is the intermediate's common name with pki-setup.md's
+`CA_NAME`, `Example Corp Intermediate CA`; with another name, set yours in the file.
 
 ### 7. Restart step-ca
 
@@ -543,12 +562,40 @@ kubectl delete pod mock-requests
 
 ### 9. Revoke
 
-Revoke `device.crt`. step-ca asks for a provisioner and its password: pick `admin`.
+As Intune does when a device is retired: queue a revocation request for `device.crt` in the mock,
+and let the CronJob carry it out. The request names the certificate by its serial number and its
+issuer, the intermediate. Run the CronJob now rather than waiting for its schedule:
 
 ```bash
 cd ~/step-ca-local/device
 SERIAL=$(step certificate inspect device.crt --format json | jq -r .serial_number)
-step ca revoke --reason "test" $SERIAL
+ISSUER=$(step certificate inspect ../intermediate_ca.crt --format json | jq -r '.subject.common_name[0]')
+kubectl run mock-queue --restart=Never --image=curlimages/curl -- -sk -X POST \
+  -H 'Content-Type: application/json' -d "{\"serialNumber\":\"$SERIAL\",\"issuerName\":\"$ISSUER\"}" \
+  https://intune-mock.$NAMESPACE.svc:8443/_mock/revocations
+kubectl wait pod/mock-queue --for=jsonpath='{.status.phase}'=Succeeded && kubectl delete pod mock-queue
+kubectl create job revoke-now --from=cronjob/step-intune-revoke
+kubectl wait job/revoke-now --for=condition=Complete --timeout=2m
+kubectl logs job/revoke-now
+```
+
+The job logs `certificate revoked` with the serial number, and ends with `revocation run done
+requests=1 revoked=1`. The mock received the result; ask it as in step 8:
+
+```bash
+kubectl run mock-requests --restart=Never --image=curlimages/curl -- \
+  -sk https://intune-mock.$NAMESPACE.svc:8443/_mock/requests
+kubectl wait pod/mock-requests --for=jsonpath='{.status.phase}'=Succeeded
+kubectl logs mock-requests | jq -c '.[] | select(.kind == "revocation")'
+kubectl delete pod/mock-requests job/revoke-now
+```
+
+It shows `"succeeded":true` for the serial number. If `ISSUER` isn't the CronJob's
+`revoke.issuerName`, the job finds nothing to do (`requests=0`) and the request stays queued.
+
+Check the revocation the way a relying party would, with the CRL:
+
+```bash
 curl -fsS http://pki.kerckhoffslabs.local/crl | openssl crl -inform DER -out crl.pem
 openssl crl -in crl.pem -noout -text | grep -A1 'Serial Number'
 openssl x509 -in device.crt -noout -serial
@@ -557,12 +604,15 @@ openssl verify -crl_check -CRLfile crl.pem -CAfile ../root_ca.crt -untrusted ../
 ```
 
 The CRL, published again at the revocation, lists the certificate's serial number: the third
-command prints the same one. The last checks the certificate the way a relying party would, with
-the CRL, and fails with `certificate revoked`. Run before the revocation, it prints `device.crt:
-OK`: the CRL's address matches the certificate's, so the CRL applies to it.
+command prints the same one. The last fails with `certificate revoked`. Run before the revocation,
+it prints `device.crt: OK`: the CRL's address matches the certificate's, so the CRL applies to it.
+
+To revoke by hand instead, without Intune: `step ca revoke --reason "test" $SERIAL`, with the
+`admin` provisioner.
 
 To clean up this part: `helm uninstall step-intune`, `kubectl delete -f docs/dev/intune-mock.yaml`,
-and delete the two Secrets.
+delete the three Secrets, and remove the two provisioners (`step ca provisioner remove intune` and
+`intune-revoke`).
 
 ## Connect to the database
 
