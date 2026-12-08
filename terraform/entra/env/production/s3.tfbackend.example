@@ -1,0 +1,5 @@
+# Copy to s3.tfbackend (git-ignored): your account's Terraform state bucket.
+bucket       = "my-terraform-state"
+key          = "pki/entra.tfstate"
+region       = "eu-west-1"
+use_lockfile = true

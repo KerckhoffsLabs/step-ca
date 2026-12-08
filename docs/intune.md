@@ -111,12 +111,35 @@ the ALB routes by path, which a network load balancer can't.
   - [cert-manager](https://cert-manager.io/docs/installation/helm/) and Smallstep's
     [step-issuer](https://github.com/smallstep/step-issuer), for the bridge's certificate (step 4).
 - In Microsoft Entra ID, an **app registration** for the bridge with the application permissions
-  **Microsoft Intune → `scep_challenge_provider`** and **Microsoft Graph → `Application.Read.All`**,
-  admin consent granted, and a client secret. Note its tenant ID and client ID. The revocation
-  CronJob uses the same app; Microsoft documents no further permission for it. The click path is in
+  **Microsoft Intune API → `scep_challenge_provider`** and **Microsoft Graph →
+  `Application.Read.All`**, admin consent granted. The revocation CronJob uses the same app;
+  Microsoft documents no further permission for it. `terraform/entra` creates it
+  ([below](#the-bridges-entra-app)); to create it by hand instead, the click path is in
   step-intune's
   [step-ca setup guide](https://github.com/KerckhoffsLabs/step-intune/blob/main/docs/step-ca-setup.md#1-entra-id-app-registration).
 - Your `step` CLI connected to the CA as an admin ([administration.md](administration.md)).
+
+### The bridge's Entra app
+
+`terraform/entra` creates the app and its service principal, and grants the two permissions. Run
+it with the [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli) signed in as an
+Entra admin who can grant admin consent to application permissions (Privileged Role Administrator
+or Global Administrator). Its state goes in the same bucket as the other modules', and holds no
+secret: the client secret is created in step 3, outside Terraform.
+
+```bash
+for f in terraform.tfvars s3.tfbackend; do
+  cp $REPO/terraform/entra/env/production/$f.example $REPO/terraform/entra/env/production/$f
+done
+az login --tenant <your tenant's ID or domain> --allow-no-subscriptions
+terraform -chdir=$REPO/terraform/entra init -reconfigure -backend-config=env/$TF_ENV/s3.tfbackend
+terraform -chdir=$REPO/terraform/entra apply -var-file=env/$TF_ENV/terraform.tfvars
+```
+
+Its outputs `tenant_id` and `client_id` are the bridge's `intune.tenantId` and `intune.clientId`
+(step 6).
+
+### Shell variables
 
 Work in the PKI directory from pki-setup.md (`cd $PKI`) and set:
 
@@ -291,10 +314,16 @@ step ca provisioner webhook add intune intune-notify \
 ```
 
 Each prints a different `Secret: <base64>`. Put both, with the Entra client secret, in the
-bridge's Secret. `read -rs` keeps them out of your shell history:
+bridge's Secret. `read -rs` keeps them out of your shell history. With `terraform/entra`, create
+the client secret straight into `CLIENT_SECRET` instead (`--append` keeps the app's other secrets):
 
 ```bash
-read -rs CLIENT_SECRET     # the Entra app's client secret
+CLIENT_SECRET=$(az ad app credential reset --append --display-name step-intune --years 1 \
+  --id "$(terraform -chdir=$REPO/terraform/entra output -raw client_id)" --query password -o tsv)
+```
+
+```bash
+read -rs CLIENT_SECRET     # the Entra app's client secret, unless created above
 read -rs VALIDATE_SECRET   # printed for intune-challenge
 read -rs NOTIFY_SECRET     # printed for intune-notify
 kubectl -n $NAMESPACE create secret generic step-intune-secrets \
@@ -418,8 +447,8 @@ the CA's `ca.dnsNames`, since the revoke token is for that address.
 ## 6. Install the bridge
 
 Copy `helm/step-intune/env/production/values.example.yaml` to `helm/step-intune/env/production/values.yaml`
-(git-ignored) and set `intune.tenantId` and `intune.clientId` (and `image` when installing from a
-checkout, as for step-ca).
+(git-ignored) and set `intune.tenantId` and `intune.clientId`, `terraform/entra`'s outputs (and
+`image` when installing from a checkout, as for step-ca).
 
 The example also turns on **mutual TLS** (`clientAuth`): step-ca presents its own TLS certificate
 when it calls the webhooks, and the bridge answers `/validate` and `/notify` only to a certificate
