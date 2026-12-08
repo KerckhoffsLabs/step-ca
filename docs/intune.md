@@ -536,9 +536,9 @@ reports the results to Intune. A failed request is sent again: Intune holds back
 handed out for an hour, then sends those it got no result for, or a retryable failure.
 
 Don't count on deleting a SCEP profile, or removing its assignment, to revoke its certificates.
-Microsoft lists it among the triggers, but in our tests Intune queued no request (we waited up to
-33 minutes) and Windows kept the certificates; they were revoked when the device was retired. To
-revoke them sooner, revoke them by hand (below).
+Microsoft lists it among the triggers, but in our tests Intune queued no request and Windows kept
+the certificates; they were revoked when the device was retired. To revoke them sooner, revoke them
+by hand (below).
 
 ```bash
 kubectl -n $NAMESPACE get jobs -l app.kubernetes.io/component=revoke
