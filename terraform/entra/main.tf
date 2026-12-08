@@ -5,28 +5,6 @@
 # The client secret isn't managed here, so it's never in Terraform's state: create it with the
 # Azure CLI when you create the bridge's Secret (docs/intune.md, step 3).
 
-locals {
-  # The SCEP permission is on "Microsoft Intune API", not on "Microsoft Intune" (0000000a-...),
-  # which the bridge only uses for Graph's service discovery.
-  intune_api_app_id = "c161e42e-d4df-4a3d-9b42-e7a3c31f59d4"
-  graph_app_id      = "00000003-0000-0000-c000-000000000000"
-}
-
-data "azuread_client_config" "current" {}
-
-data "azuread_service_principal" "intune_api" {
-  client_id = local.intune_api_app_id
-}
-
-data "azuread_service_principal" "graph" {
-  client_id = local.graph_app_id
-}
-
-locals {
-  scep_challenge_provider = data.azuread_service_principal.intune_api.app_role_ids["scep_challenge_provider"]
-  application_read_all    = data.azuread_service_principal.graph.app_role_ids["Application.Read.All"]
-}
-
 resource "azuread_application" "step_intune" {
   display_name     = var.app_name
   sign_in_audience = "AzureADMyOrg"
