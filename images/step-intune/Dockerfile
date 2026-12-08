@@ -2,7 +2,7 @@ FROM cgr.dev/chainguard/wolfi-base:latest@sha256:cc7d4006ee760d035bbfb8475cabbed
 
 RUN apk add --no-cache go-1.27 git
 
-ARG STEP_INTUNE_COMMIT=0300b09d70b1628445b96e39c950d098cde4d589
+ARG STEP_INTUNE_COMMIT=49925bc3955787e7977b49ef93d71122a51b4678
 WORKDIR /src
 RUN git init -q . \
     && git remote add origin https://github.com/KerckhoffsLabs/step-intune.git \
