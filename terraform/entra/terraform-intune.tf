@@ -5,10 +5,6 @@
 #
 # Its client secret isn't managed here either: create it with the Azure CLI (docs/intune.md, step 8).
 
-locals {
-  device_management_configuration = data.azuread_service_principal.graph.app_role_ids["DeviceManagementConfiguration.ReadWrite.All"]
-}
-
 resource "azuread_application" "terraform_intune" {
   count            = var.intune_terraform_app ? 1 : 0
   display_name     = "terraform-intune"

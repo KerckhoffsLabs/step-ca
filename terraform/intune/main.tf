@@ -3,17 +3,6 @@
 # assigned to the same groups. The settings that must match step-ca's setup are fixed here; the
 # ones that are a choice are variables.
 
-locals {
-  # Intune wants the certificates as base64 DER: the PEM body, without its armor.
-  der_base64 = {
-    for name, path in {
-      root         = var.root_certificate_file
-      intermediate = var.intermediate_certificate_file
-    } :
-    name => join("", [for line in split("\n", trimspace(file(pathexpand(path)))) : trimspace(line) if !startswith(trimspace(line), "-----")])
-  }
-}
-
 resource "msgraph_resource" "trusted_root" {
   url         = "deviceManagement/deviceConfigurations"
   api_version = "beta"

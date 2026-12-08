@@ -6,4 +6,7 @@ locals {
 
   scep_challenge_provider = data.azuread_service_principal.intune_api.app_role_ids["scep_challenge_provider"]
   application_read_all    = data.azuread_service_principal.graph.app_role_ids["Application.Read.All"]
+
+  # terraform-intune's permission (terraform-intune.tf).
+  device_management_configuration = data.azuread_service_principal.graph.app_role_ids["DeviceManagementConfiguration.ReadWrite.All"]
 }
