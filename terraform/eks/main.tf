@@ -25,7 +25,8 @@ resource "aws_eks_node_group" "this" {
   cluster_name    = aws_eks_cluster.this.name
   node_group_name = "${var.cluster_name}-nodes"
   node_role_arn   = aws_iam_role.node.arn
-  # Upgraded with the cluster: change kubernetes_version, apply.
+  # Upgraded with the cluster: change kubernetes_version, apply. EKS replaces the nodes one at a
+  # time; a PodDisruptionBudget that can't be met fails the update.
   version        = aws_eks_cluster.this.version
   subnet_ids     = var.subnet_ids
   instance_types = var.node_instance_types
@@ -39,12 +40,14 @@ resource "aws_eks_node_group" "this" {
   depends_on = [aws_iam_role_policy_attachment.node]
 }
 
-# Versions are left to EKS: each add-on gets the default version for the cluster's Kubernetes version.
+# Each add-on runs EKS's default version for the cluster's Kubernetes version (data.tf): changing
+# kubernetes_version upgrades the control plane, then the nodes, then the add-ons, in one apply.
 resource "aws_eks_addon" "this" {
-  for_each = toset(["vpc-cni", "coredns", "kube-proxy", "eks-pod-identity-agent"])
+  for_each = local.addons
 
-  cluster_name = aws_eks_cluster.this.name
-  addon_name   = each.key
+  cluster_name  = aws_eks_cluster.this.name
+  addon_name    = each.key
+  addon_version = data.aws_eks_addon_version.this[each.key].version
 
   # EKS bootstraps self-managed vpc-cni, kube-proxy and coredns with the cluster: the managed add-ons
   # take them over, whatever version they run.

@@ -1,6 +1,13 @@
 # Plan-only tests against a mocked AWS provider: `terraform test` from this directory.
 
-mock_provider "aws" {}
+mock_provider "aws" {
+  # The provider checks that add-on versions are semantic versions.
+  mock_data "aws_eks_addon_version" {
+    defaults = {
+      version = "v1.0.0-eksbuild.1"
+    }
+  }
+}
 
 variables {
   cluster_name         = "t"
@@ -112,6 +119,30 @@ run "node_group_follows_cluster_version" {
   assert {
     condition     = aws_eks_node_group.this.version == "1.35"
     error_message = "The node group must run the cluster's Kubernetes version."
+  }
+}
+
+run "addons_follow_cluster_version" {
+  command = plan
+
+  variables {
+    kubernetes_version = "1.35"
+  }
+
+  override_data {
+    target = data.aws_eks_addon_version.this
+    values = {
+      version = "v1.35.0-eksbuild.1"
+    }
+  }
+
+  assert {
+    condition     = alltrue([for name, v in data.aws_eks_addon_version.this : v.kubernetes_version == "1.35" && v.most_recent == false])
+    error_message = "Each add-on's version must be looked up for the cluster's Kubernetes version, as EKS's default (not the most recent)."
+  }
+  assert {
+    condition     = alltrue([for name, a in aws_eks_addon.this : a.addon_version == "v1.35.0-eksbuild.1"])
+    error_message = "Each add-on must run the version found for the cluster's Kubernetes version."
   }
 }
 
