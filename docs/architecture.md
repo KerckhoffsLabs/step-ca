@@ -49,6 +49,7 @@ account emulated by Floci; only the values differ.
 | Provisioners and admins | PostgreSQL | admins, at runtime ([administration.md](administration.md)) |
 | Database password | Kubernetes Secret, given to step-ca as `PGPASSWORD` | you, outside the chart |
 | SCEP RA key (Intune only) | AWS Secrets Manager (secret created by `terraform/step-ca`), mounted read-only into step-ca by the Secrets Store CSI Driver | you, with the AWS CLI ([intune.md](intune.md)) |
+| Bridge's Entra app and its permissions (Intune only) | Entra ID, Terraform state in S3 | `terraform/entra` ([intune.md](intune.md#the-bridges-entra-app)) |
 | Bridge secrets (Intune only) | Kubernetes Secret: Entra client secret, webhook secrets | you, outside the chart |
 | AWS access | IAM role through EKS Pod Identity | `terraform/step-ca` |
 | AWS resources (cluster, keys, roles, database) | Terraform state in S3 | `terraform apply`, the same code locally and in production |

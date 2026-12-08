@@ -1,0 +1,2 @@
+# Copy to terraform.tfvars (git-ignored) and adjust. See docs/intune.md, "Before you start".
+app_name = "step-intune"

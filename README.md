@@ -57,6 +57,7 @@ helm/
 terraform/
   eks/            the EKS cluster
   step-ca/        step-ca's AWS resources: KMS keys, IAM role, RDS
+  entra/          the step-intune bridge's Entra app (Intune only; production only)
                   each chart and module with env/<stage>/ (local, production): its values,
                   or its terraform.tfvars and s3.tfbackend; production's are *.example
 docs/             the guides above
