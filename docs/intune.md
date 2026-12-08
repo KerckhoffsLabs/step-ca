@@ -518,6 +518,48 @@ default), and with `$CRL_URL` as its Issuing Distribution Point.
 
 ## 8. Intune profiles
 
+Three profiles for **Windows 10 and later**, assigned to the same groups: the root and the
+intermediate as trusted certificates, and the SCEP certificate. Create them with `terraform/intune`
+or by hand in the Intune admin center.
+
+### With Terraform
+
+`terraform/intune` creates the three profiles and assigns them to existing Entra groups of devices.
+It authenticates as `terraform-intune`, an app with only Microsoft Graph's
+`DeviceManagementConfiguration.ReadWrite.All`: the Azure CLI's own token can't manage Intune. Set
+`intune_terraform_app = true` in `terraform/entra/env/$TF_ENV/terraform.tfvars` and apply
+`terraform/entra` again ([The bridge's Entra app](#the-bridges-entra-app)).
+
+Fill in its variables: the root and intermediate certificate files, `https://$PKI_HOST/scep/intune`,
+the groups' object IDs, and `$DEVICE_CERT_DAYS` as the validity period.
+
+```bash
+for f in terraform.tfvars s3.tfbackend; do
+  cp $REPO/terraform/intune/env/production/$f.example $REPO/terraform/intune/env/production/$f
+done
+```
+
+Then apply it with a client secret of `terraform-intune`, created into the environment only:
+
+```bash
+export ARM_TENANT_ID=$(terraform -chdir=$REPO/terraform/entra output -raw tenant_id)
+export ARM_CLIENT_ID=$(terraform -chdir=$REPO/terraform/entra output -raw terraform_intune_client_id)
+export ARM_CLIENT_SECRET=$(az ad app credential reset --append --display-name terraform \
+  --id "$ARM_CLIENT_ID" --years 1 --query password -o tsv)
+terraform -chdir=$REPO/terraform/intune init -reconfigure -backend-config=env/$TF_ENV/s3.tfbackend
+terraform -chdir=$REPO/terraform/intune apply -var-file=env/$TF_ENV/terraform.tfvars
+unset ARM_CLIENT_SECRET
+```
+
+Each `az ad app credential reset --append` adds a secret: delete the ones you no longer use in
+Entra (**App registrations → terraform-intune → Certificates & secrets**). A new secret can be
+refused with `invalid_client` at first: retry the apply.
+
+The module sets the fields in the table below; `subject_name` and `extended_key_usages` are
+variables. It uses Microsoft Graph's beta API, as the Intune admin center does.
+
+### By hand
+
 In the Intune admin center, create for **Windows 10 and later**, and assign to the same group:
 
 1. **Trusted certificate** profiles: one with the root (destination store **Computer certificate
@@ -540,6 +582,7 @@ In the Intune admin center, create for **Windows 10 and later**, and assign to t
    | Hash algorithm | SHA-2 |
    | Root certificate | the root's Trusted certificate profile |
    | Extended key usage | e.g. Client Authentication |
+   | Certificate validity period | `$DEVICE_CERT_DAYS` days |
    | SCEP server URLs | `https://pki.example.com/scep/intune` |
 
 There's no challenge to configure: Intune puts a fresh one in each request. Field-by-field details

@@ -1,2 +1,5 @@
 # Copy to terraform.tfvars (git-ignored) and adjust. See docs/intune.md, "Before you start".
 app_name = "step-intune"
+# true to manage the Intune profiles with terraform/intune (docs/intune.md, step 8): creates the
+# terraform-intune app it authenticates as.
+intune_terraform_app = false

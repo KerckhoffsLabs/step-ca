@@ -1,0 +1,11 @@
+# Copy to terraform.tfvars (git-ignored) and adjust. See docs/intune.md, step 8.
+root_certificate_file         = "~/pki/root_ca.crt"
+intermediate_certificate_file = "~/pki/intermediate_ca.crt"
+scep_url                      = "https://pki.example.com/scep/intune"
+# Object IDs of existing Entra groups of devices.
+group_ids = ["00000000-0000-0000-0000-000000000000"]
+# DEVICE_CERT_DAYS (docs/intune.md, "Before you start"): the same value as step-ca's.
+device_cert_days = 365
+name_prefix      = "Example Corp PKI"
+# subject_name        = "CN={{DeviceName}}"
+# extended_key_usages = [{ name = "Client Authentication", oid = "1.3.6.1.5.5.7.3.2" }]

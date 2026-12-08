@@ -30,8 +30,11 @@ mock_provider "azuread" {
   override_data {
     target = data.azuread_service_principal.graph
     values = {
-      object_id    = "00000000-0000-0000-0000-000000000002"
-      app_role_ids = { "Application.Read.All" = "00000000-0000-0000-0000-0000000000b2" }
+      object_id = "00000000-0000-0000-0000-000000000002"
+      app_role_ids = {
+        "Application.Read.All"                        = "00000000-0000-0000-0000-0000000000b2"
+        "DeviceManagementConfiguration.ReadWrite.All" = "00000000-0000-0000-0000-0000000000b3"
+      }
     }
   }
 }
@@ -105,5 +108,47 @@ run "outputs_feed_the_chart" {
   assert {
     condition     = output.client_id == azuread_application.step_intune.client_id
     error_message = "client_id must be the bridge app's client ID."
+  }
+}
+
+run "no_terraform_identity_by_default" {
+  command = apply
+
+  assert {
+    condition     = length(azuread_application.terraform_intune) == 0 && output.terraform_intune_client_id == null
+    error_message = "terraform-intune must only be created with intune_terraform_app."
+  }
+}
+
+run "terraform_identity_manages_only_intune_configuration" {
+  command = apply
+
+  variables {
+    intune_terraform_app = true
+  }
+
+  assert {
+    condition = (
+      length(azuread_application.terraform_intune[0].required_resource_access) == 1 &&
+      alltrue([
+        for r in azuread_application.terraform_intune[0].required_resource_access :
+        r.resource_app_id == "00000003-0000-0000-c000-000000000000" &&
+        length(r.resource_access) == 1 &&
+        alltrue([for a in r.resource_access : a.id == "00000000-0000-0000-0000-0000000000b3" && a.type == "Role"])
+      ])
+    )
+    error_message = "terraform-intune must request only Microsoft Graph's DeviceManagementConfiguration.ReadWrite.All."
+  }
+  assert {
+    condition = (
+      azuread_app_role_assignment.terraform_intune[0].principal_object_id == azuread_service_principal.terraform_intune[0].object_id &&
+      azuread_app_role_assignment.terraform_intune[0].resource_object_id == "00000000-0000-0000-0000-000000000002" &&
+      azuread_app_role_assignment.terraform_intune[0].app_role_id == "00000000-0000-0000-0000-0000000000b3"
+    )
+    error_message = "DeviceManagementConfiguration.ReadWrite.All must be granted to terraform-intune on Microsoft Graph."
+  }
+  assert {
+    condition     = output.terraform_intune_client_id == azuread_application.terraform_intune[0].client_id
+    error_message = "terraform_intune_client_id must be terraform-intune's client ID."
   }
 }
