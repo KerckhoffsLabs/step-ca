@@ -4,9 +4,9 @@ variable "cluster_name" {
 }
 
 variable "kubernetes_version" {
-  description = "Kubernetes version of the cluster and its node group."
+  description = "Kubernetes version of the cluster and its node group. EKS upgrades an existing cluster one minor version at a time."
   type        = string
-  default     = "1.34"
+  default     = "1.37"
 }
 
 variable "subnet_ids" {
