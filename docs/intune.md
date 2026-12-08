@@ -34,8 +34,8 @@ One enrollment:
 5. If it is, step-ca issues the certificate with the **intermediate key in KMS**, signs its reply
    with the RA key, and calls `/notify`. The bridge reports the issued certificate to Intune.
 
-One revocation, the other way round: when a device is retired or wiped, or its SCEP profile is
-removed, Intune queues a revocation request for its certificate. Every 15 minutes a CronJob
+One revocation, the other way round: when a device is retired or wiped, Intune queues a revocation
+request for each certificate it issued it. Every 15 minutes a CronJob
 (`step-intune revoke`, from the same chart and image) downloads the requests for this CA, revokes
 each certificate on step-ca with a provisioner that can only revoke, and reports the results to
 Intune.
@@ -529,10 +529,16 @@ kubectl -n $NAMESPACE logs deployment/step-ca | grep '/scep/'
 
 ## Revoking a certificate
 
-**From Intune.** Retiring or wiping a device, or removing its SCEP profile, makes Intune queue a
-revocation request for its certificate. The CronJob carries it out at its next run, at most 15
-minutes later, and reports the result to Intune. A failed run is retried at the next one: Intune
-keeps sending a request until it gets a result.
+**From Intune.** Retiring or wiping a device makes Intune queue a revocation request for each
+certificate it issued the device, including those of SCEP profiles deleted since and those already
+expired or renewed. The CronJob carries them out at its next run, at most 15 minutes later, and
+reports the results to Intune. A failed request is sent again: Intune holds back the requests it
+handed out for an hour, then sends those it got no result for, or a retryable failure.
+
+Don't count on deleting a SCEP profile, or removing its assignment, to revoke its certificates.
+Microsoft lists it among the triggers, but in our tests Intune queued no request and Windows kept
+the certificates; they were revoked when the device was retired. To revoke them sooner, revoke them
+by hand (below).
 
 ```bash
 kubectl -n $NAMESPACE get jobs -l app.kubernetes.io/component=revoke
@@ -574,7 +580,7 @@ need a CRL signed by the root key, which this setup doesn't publish.
 | RA key and certificate | Before `ra.crt` expires (1 year) | Repeat step 1, which stores the new key with `put-secret-value`. Restart step-ca, which mounts the new key only when it starts. Then run `step ca provisioner update intune --scep-decrypter-certificate-file ra.crt` (step-ca checks the certificate against the mounted key) and restart step-ca again. SCEP is unavailable between the first restart and the update. Devices get the new RA certificate from GetCACert. |
 | Bridge certificate | cert-manager renews it every 60 days | Nothing: the bridge reloads it within a minute or two (step 4). |
 | Webhook secrets | If exposed | Remove and re-add the webhooks (`step ca provisioner webhook remove intune intune-challenge`, then the `add` command from step 3; same for `intune-notify`), which prints new secrets. Update `step-intune-secrets` and restart the bridge. Enrollments fail meanwhile. The provisioner's random `--challenge` (step 3) is what keeps them from succeeding without Intune while the challenge webhook is gone: check it's set first (`step ca provisioner list` shows `"challenge"` redacted, not absent). |
-| Entra client secret | Before it expires in Entra | Create a new one in Entra, update `step-intune-secrets`, restart the bridge. The revocation CronJob reads it at each run. |
+| Entra client secret | Before it expires in Entra | Create a new one in Entra, update `step-intune-secrets`, restart the bridge. The revocation CronJob reads it at each run. Delete the old secret in Entra only once both work with the new one (bridge: an enrollment, or `intune notified` in its logs; CronJob: a run without `invalid_client`): a new secret can take a few minutes to be accepted everywhere, and is refused with `invalid_client` meanwhile. |
 | Revocation provisioner's key | If exposed | `step ca provisioner remove intune-revoke`, delete `step-intune-revoke`, and repeat step 5. The next run uses the new key. |
 
 Restarts are needed because step-ca and the bridge read these files and variables when they start;
