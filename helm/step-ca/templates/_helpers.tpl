@@ -54,6 +54,29 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- if and .Values.bootstrapAdmin .Values.bootstrapAdmin.provisioner }}
 {{- fail "bootstrapAdmin was replaced by provisioners: remote administration is off and provisioners come from the values (docs/administration.md#migrate-from-remote-administration)" }}
 {{- end }}
+{{- /* Settings step-ca ignores in ca.json, or that would put a secret in this ConfigMap. */ -}}
+{{- $names := list }}
+{{- range .Values.provisioners }}
+{{- if has .name $names }}
+{{- fail (printf "provisioner names must be unique: %s" .name) }}
+{{- end }}
+{{- $names = append $names .name }}
+{{- if and (eq .type "SCEP") .challenge }}
+{{- fail (printf "provisioner %s: a static SCEP challenge is a secret, and ca.json is a ConfigMap; validate enrollments with a SCEPCHALLENGE webhook (docs/intune.md)" .name) }}
+{{- end }}
+{{- $p := . }}
+{{- range ((.options | default dict).webhooks | default list) }}
+{{- $wh := . }}
+{{- range $field := list "secret" "bearerToken" "basicAuth" }}
+{{- if hasKey $wh $field }}
+{{- fail (printf "provisioner %s, webhook %s: %s is not read from ca.json (step-ca signs with an empty key); the bridge authenticates step-ca by mutual TLS instead (docs/intune.md)" $p.name $wh.name $field) }}
+{{- end }}
+{{- end }}
+{{- if .disableTLSClientAuth }}
+{{- fail (printf "provisioner %s, webhook %s: disableTLSClientAuth stops step-ca from presenting its certificate, the only way the receiver can authenticate it (docs/intune.md)" $p.name .name) }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- if and .Values.crl.enabled (not .Values.scep.enabled) }}
 {{- fail "crl.enabled needs scep.enabled: the CRL is published on the SCEP Service (docs/intune.md)" }}
 {{- end }}
