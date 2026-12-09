@@ -3,6 +3,8 @@ templates:
   - templates/configmap-config.yaml
 values:
   - values/minimal.yaml
+set:
+  scep.enabled: true
 tests:
   - it: refuses duplicate provisioner names
     set:

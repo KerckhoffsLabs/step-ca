@@ -57,45 +57,67 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- if not .Values.provisioners }}
 {{- fail "provisioners is empty: step-ca needs at least one (docs/pki-setup.md#5-create-the-first-provisioner)" }}
 {{- end }}
-{{- /* Settings step-ca ignores in ca.json, or that would put a secret in this ConfigMap. */ -}}
+{{- /* Settings step-ca ignores in ca.json, or that would put a secret in this ConfigMap. step-ca
+lower-cases a provisioner's type, and Go's JSON decoder matches field names whatever their case, so
+each provisioner and webhook is checked through a copy with lower-cased keys. */ -}}
+{{- $types := list "jwk" "oidc" "gcp" "aws" "azure" "acme" "x5c" "k8ssa" "sshpop" "scep" "nebula" }}
+{{- $raKeyURI := printf "softkms:path=/etc/step-ca/scep/%s" .Values.scep.raKey.key }}
 {{- $names := list }}
 {{- range .Values.provisioners }}
-{{- if has .name $names }}
-{{- fail (printf "provisioner names must be unique: %s" .name) }}
+{{- $p := include "step-ca.lowerKeys" . | fromJson }}
+{{- if has $p.name $names }}
+{{- fail (printf "provisioner names must be unique: %s" $p.name) }}
 {{- end }}
-{{- $names = append $names .name }}
-{{- if and (eq .type "SCEP") .challenge }}
-{{- fail (printf "provisioner %s: a static SCEP challenge is a secret, and ca.json is a ConfigMap; validate enrollments with a SCEPCHALLENGE webhook (docs/intune.md)" .name) }}
+{{- $names = append $names $p.name }}
+{{- $type := lower (toString $p.type) }}
+{{- if not (has $type $types) }}
+{{- fail (printf "provisioner %s: type %s is not a step-ca provisioner type (%s); step-ca would skip it" $p.name (toString $p.type) (join ", " $types)) }}
 {{- end }}
-{{- if eq .type "SCEP" }}
-{{- $scep := . }}
-{{- if hasKey $scep "decrypterKeyURI" }}
-{{- fail (printf "provisioner %s: decrypterKeyURI isn't read from ca.json; the key is decrypterKey (docs/intune.md)" $scep.name) }}
+{{- $options := include "step-ca.lowerKeys" ($p.options | default dict) | fromJson }}
+{{- $webhooks := list }}
+{{- range ($options.webhooks | default list) }}
+{{- $webhooks = append $webhooks (include "step-ca.lowerKeys" . | fromJson) }}
+{{- end }}
+{{- if eq $type "scep" }}
+{{- if $p.challenge }}
+{{- fail (printf "provisioner %s: a static SCEP challenge is a secret, and ca.json is a ConfigMap; validate enrollments with a SCEPCHALLENGE webhook (docs/intune.md)" $p.name) }}
+{{- end }}
+{{- if hasKey $p "decrypterkeyuri" }}
+{{- fail (printf "provisioner %s: decrypterKeyURI isn't read from ca.json; the key is decrypterKey (docs/intune.md)" $p.name) }}
 {{- end }}
 {{- range $field := list "decrypterKeyPEM" "decrypterKeyPassword" }}
-{{- if hasKey $scep $field }}
-{{- fail (printf "provisioner %s: %s is a secret, and ca.json is a ConfigMap; mount the RA key with scep.raKey and set decrypterKey to its softkms:path= (docs/intune.md)" $scep.name $field) }}
+{{- if hasKey $p (lower $field) }}
+{{- fail (printf "provisioner %s: %s is a secret, and ca.json is a ConfigMap; mount the RA key with scep.raKey and set decrypterKey to its softkms:path= (docs/intune.md)" $p.name $field) }}
 {{- end }}
+{{- end }}
+{{- $decrypterKey := toString ($p.decrypterkey | default "") }}
+{{- if and (hasPrefix "softkms:path=/etc/step-ca/scep/" $decrypterKey) (ne $decrypterKey $raKeyURI) }}
+{{- fail (printf "provisioner %s: decrypterKey %s isn't the mounted RA key, %s (scep.raKey.key)" $p.name $decrypterKey $raKeyURI) }}
 {{- end }}
 {{- $kinds := list }}
-{{- range ((.options | default dict).webhooks | default list) }}
+{{- range $webhooks }}
 {{- $kinds = append $kinds .kind }}
+{{- if and (has .kind (list "SCEPCHALLENGE" "NOTIFYING")) (not (has (toString (.certtype | default "")) (list "" "X509" "ALL"))) }}
+{{- fail (printf "provisioner %s, webhook %s: certType %s makes step-ca ignore this webhook; use X509" $p.name .name (toString .certtype)) }}
+{{- end }}
 {{- end }}
 {{- if not (has "SCEPCHALLENGE" $kinds) }}
-{{- fail (printf "provisioner %s: a SCEP provisioner needs a SCEPCHALLENGE webhook; without one and without a static challenge, step-ca accepts an empty challenge from anyone (docs/intune.md)" .name) }}
+{{- fail (printf "provisioner %s: a SCEP provisioner needs a SCEPCHALLENGE webhook; without one and without a static challenge, step-ca accepts an empty challenge from anyone (docs/intune.md)" $p.name) }}
 {{- end }}
 {{- end }}
-{{- $p := . }}
-{{- range ((.options | default dict).webhooks | default list) }}
+{{- range $webhooks }}
 {{- $wh := . }}
 {{- range $field := list "secret" "bearerToken" "basicAuth" }}
-{{- if hasKey $wh $field }}
+{{- if hasKey $wh (lower $field) }}
 {{- fail (printf "provisioner %s, webhook %s: %s is not read from ca.json (step-ca signs with an empty key); the bridge authenticates step-ca by mutual TLS instead (docs/intune.md)" $p.name $wh.name $field) }}
 {{- end }}
 {{- end }}
-{{- if .disableTLSClientAuth }}
-{{- fail (printf "provisioner %s, webhook %s: disableTLSClientAuth stops step-ca from presenting its certificate, the only way the receiver can authenticate it (docs/intune.md)" $p.name .name) }}
+{{- if $wh.disabletlsclientauth }}
+{{- fail (printf "provisioner %s, webhook %s: disableTLSClientAuth stops step-ca from presenting its certificate, the only way the receiver can authenticate it (docs/intune.md)" $p.name $wh.name) }}
 {{- end }}
+{{- end }}
+{{- if and (eq $type "scep") (not $.Values.scep.enabled) }}
+{{- fail (printf "provisioner %s: a SCEP provisioner needs scep.enabled, which mounts its RA key and serves /scep (docs/intune.md)" $p.name) }}
 {{- end }}
 {{- end }}
 {{- if and .Values.crl.enabled (not .Values.scep.enabled) }}
@@ -178,4 +200,14 @@ The CRL's address: crl.idpURL, else http://<ingress.host>/crl when the Ingress p
 {{- else if and .Values.ingress.enabled .Values.ingress.host }}
 {{- printf "http://%s/crl" .Values.ingress.host }}
 {{- end }}
+{{- end }}
+
+{{/* A copy of a dict with its keys lower-cased, as JSON: Go's JSON decoder matches field names
+regardless of case. */}}
+{{- define "step-ca.lowerKeys" -}}
+{{- $out := dict }}
+{{- range $key, $value := . }}
+{{- $_ := set $out (lower $key) $value }}
+{{- end }}
+{{- toJson $out }}
 {{- end }}
