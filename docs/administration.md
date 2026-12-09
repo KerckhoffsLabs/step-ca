@@ -131,7 +131,8 @@ PKCS#1 v1.5, which AWS KMS can't decrypt (it only supports RSA-OAEP), and a KMS 
 decrypt and sign. That includes the intermediate key: don't rely on step-ca's default of using the
 intermediate for SCEP. Give every SCEP provisioner its own RA key instead, mounted into step-ca from
 Secrets Manager by the chart (`scep.raKey`) and referenced by path:
-`"decrypterKeyURI": "softkms:path=/etc/step-ca/scep/ra.key"`.
+`"decrypterKey": "softkms:path=/etc/step-ca/scep/ra.key"`. (`decrypterKey` is the `ca.json` key; the
+`step` CLI's `--scep-decrypter-key-uri` flag has another name, which the chart refuses.)
 
 For Intune, the whole setup (RA key, SCEP-only endpoint, webhooks, the step-intune bridge, the
 revocation CronJob and its revoke-only provisioner, and the Intune profiles) is in
@@ -150,6 +151,12 @@ The chart prevents it: `ca.json` always carries a CA-wide policy denying every `
 it's denied too. The optional `policy` value adds rules of your own (the `authority.policy` object
 of `ca.json`), but can't remove these. The policy doesn't affect step-ca's own TLS certificate,
 which step-ca issues to itself without it.
+
+Any policy also makes step-ca check each certificate's **common name**: one that isn't an IP
+address, an email address or a URI must be a valid DNS name. A common name with a space, an
+underscore or an apostrophe (`John's iPhone`, `user_name`) is refused, from every provisioner,
+SCEP included. Request such certificates with a DNS-safe common name and put the rest in other
+fields; for Intune, see the subject name format in [intune.md](intune.md#8-intune-profiles).
 
 Check that the name is refused:
 
@@ -176,13 +183,15 @@ refuses `bootstrapAdmin` (`bootstrapAdmin was replaced by provisioners`). To mov
 1. **Export the provisioners.** The list is public, so no admin login is needed:
 
    ```bash
-   step ca provisioner list \
-     | jq '{provisioners: [.[] | select(.name != "admin")]}' > provisioners.json
+   step ca provisioner list | jq '{provisioners: .}' > provisioners.json
    ```
 
-   The output carries no database-only fields, so the objects work as they are in `ca.json`. Keep
-   `admin` only if you use it to issue certificates. step-ca never exports a webhook's secret;
-   the next step replaces it.
+   The output carries no database-only fields, so the objects work as they are in `ca.json`.
+   `admin`, the provisioner the chart created at installation, stays: it's a JWK provisioner, with
+   the same password, and it's what the other guides call `ops` (a new CA's first provisioner,
+   [pki-setup.md](pki-setup.md#5-create-the-first-provisioner)). Without remote administration it
+   no longer administers anything; it still issues and revokes certificates, by hand, for example.
+   step-ca never exports a webhook's secret; the next step replaces it.
 
    A CA-wide policy you set with `step ca policy authority` stays behind in the database. The
    chart now denies `ca.dnsNames` by itself; carry any other rule into the `policy` value
@@ -209,6 +218,14 @@ refuses `bootstrapAdmin` (`bootstrapAdmin was replaced by provisioners`). To mov
    revocation CronJob's next run succeeds; step-issuer renews the bridge's certificate. Certificates
    issued before the migration renew and revoke as before: step-ca finds their provisioner by name
    and key in `ca.json` just as it did in the database.
+
+   **ACME accounts don't carry over.** An ACME account created before the migration is tied to
+   its provisioner's database ID, which a provisioner from `ca.json` doesn't have: step-ca refuses
+   the account's requests (`account provisioner does not match requested provisioner`), and its
+   orders in progress. Each ACME client must register a new account: for cert-manager, delete the
+   Secret named in the Issuer's `privateKeySecretRef`, and it registers again. External account
+   binding (EAB) keys are managed through the admin API, which is now off: an ACME provisioner that
+   requires them can't take new accounts. Check that an ACME client renews.
 
 5. **Then** remove the two webhook secrets from the bridge's Secret (they're no longer read), and
    move to two replicas (`replicaCount: 2`).

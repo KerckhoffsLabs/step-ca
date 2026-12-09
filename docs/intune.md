@@ -324,7 +324,7 @@ CLIENT_SECRET=$(az ad app credential reset --append --display-name step-intune -
 ```bash
 read -rs CLIENT_SECRET     # the Entra app's client secret, unless created above
 kubectl -n $NAMESPACE create secret generic step-intune-secrets \
-  --from-literal=INTUNE_CLIENT_SECRET="$CLIENT_SECRET"
+  --from-file=INTUNE_CLIENT_SECRET=<(printf %s "$CLIENT_SECRET")
 unset CLIENT_SECRET
 ```
 
@@ -541,7 +541,7 @@ In the Intune admin center, create for **Windows 10 and later**, and assign to t
    | Field | Value |
    | --- | --- |
    | Certificate type | Device |
-   | Subject name format | e.g. `CN={{DeviceName}}` |
+   | Subject name format | e.g. `CN={{DeviceName}}` or `CN={{AAD_Device_ID}}` |
    | Key storage provider | Enroll to TPM KSP, otherwise Software KSP |
    | Key usage | Digital signature and Key encipherment |
    | Key size | 2048 |
@@ -549,6 +549,11 @@ In the Intune admin center, create for **Windows 10 and later**, and assign to t
    | Root certificate | the root's Trusted certificate profile |
    | Extended key usage | e.g. Client Authentication |
    | SCEP server URLs | `https://pki.example.com/scep/intune` |
+
+The subject's common name must be a valid DNS name: step-ca refuses one with a space, an
+underscore or an apostrophe ([administration.md](administration.md#reserve-the-cas-names)). Windows
+device names qualify (letters, digits and hyphens), and so does the Entra device ID; a user's
+display name doesn't.
 
 There's no challenge to configure: Intune puts a fresh one in each request. Field-by-field details
 and the reasons behind them are in step-intune's
@@ -614,7 +619,7 @@ need a CRL signed by the root key, which this setup doesn't publish.
 
 | What | When | How |
 | --- | --- | --- |
-| RA key and certificate | Before `ra.crt` expires (1 year) | Repeat step 1, which stores the new key with `put-secret-value`. Then put the new certificate in the provisioner (`jq --arg crt "$(openssl base64 -A -in ra.crt)" '(.provisioners[] \| select(.name == "intune") \| .decrypterCertificate) = $crt'`) and upgrade step-ca: its pods restart, mounting the new key with the new certificate. Devices get the new RA certificate from GetCACert. |
+| RA key and certificate | Before `ra.crt` expires (1 year) | Repeat step 1, which stores the new key with `put-secret-value`. Then put the new certificate in the provisioner (`jq --arg crt "$(openssl base64 -A -in ra.crt)" '(.provisioners[] \| select(.name == "intune") \| .decrypterCertificate) = $crt' provisioners.json > provisioners.new && mv provisioners.new provisioners.json`) and upgrade step-ca as in step 7: its pods restart, mounting the new key with the new certificate. Devices get the new RA certificate from GetCACert. |
 | Bridge certificate | cert-manager renews it every 60 days | Nothing: the bridge reloads it within a minute or two (step 7). |
 | Entra client secret | Before it expires in Entra | Create a new one in Entra, update `step-intune-secrets`, restart the bridge. The revocation CronJob reads it at each run. Delete the old secret in Entra only once both work with the new one (bridge: an enrollment, or `intune notified` in its logs; CronJob: a run without `invalid_client`): a new secret can take a few minutes to be accepted everywhere, and is refused with `invalid_client` meanwhile. |
 | Revocation provisioner's key | If exposed | Remove `intune-revoke` from `provisioners.json`, delete `step-intune-revoke`, repeat step 5, and upgrade step-ca. The next run uses the new key. |
