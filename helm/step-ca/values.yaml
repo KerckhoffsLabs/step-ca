@@ -61,10 +61,15 @@ db:
     name: ""
     key: password
 
-bootstrapAdmin:
-  # Required. The first JWK provisioner (type, name, key, encryptedKey), created by docs/pki-setup.md.
-  # On first start step-ca moves it into the database and makes it the super admin "step".
-  provisioner: {}
+# Required, at least one. The provisioners, as ca.json objects (step-ca's documentation, or the output
+# of `step ca provisioner list`), rendered as they are: they decide which clients get certificates.
+# Remote administration is off: a change here is a `helm upgrade`, which restarts every replica on
+# the same configuration (docs/administration.md). The first one comes from docs/pki-setup.md:
+#   - type: JWK
+#     name: ops
+#     key: {...}            # public key
+#     encryptedKey: "..."   # private key, encrypted with the provisioner's password
+provisioners: []
 
 serviceAccount:
   create: true

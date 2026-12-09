@@ -9,8 +9,8 @@ Reach it inside the cluster:
   step ca bootstrap --ca-url https://{{ include "step-ca.fullname" . }}.{{ .Release.Namespace }}.svc{{ if ne (int .Values.service.port) 443 }}:{{ .Values.service.port }}{{ end }} --fingerprint "$(step certificate fingerprint root_ca.crt)"
 {{- end }}
 
-First start: the "{{ .Values.bootstrapAdmin.provisioner.name }}" provisioner is moved into the database and becomes
-the super admin "step". See docs/administration.md.
+Provisioners: {{ range $i, $p := .Values.provisioners }}{{ if $i }}, {{ end }}{{ $p.name }} ({{ $p.type }}){{ end }}.
+They come from the values: change them with helm upgrade (docs/administration.md).
 {{- if .Values.scep.enabled }}
 
 SCEP is on. Devices enroll through svc/{{ include "step-ca.fullname" . }}-scep (HTTP listener: /scep and /crl only).

@@ -51,6 +51,9 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 
 {{/* Fails when a certificate is missing and no existing ConfigMap provides them. */}}
 {{- define "step-ca.validate" -}}
+{{- if and .Values.bootstrapAdmin .Values.bootstrapAdmin.provisioner }}
+{{- fail "bootstrapAdmin was replaced by provisioners: remote administration is off and provisioners come from the values (docs/administration.md#migrate-from-remote-administration)" }}
+{{- end }}
 {{- if and .Values.crl.enabled (not .Values.scep.enabled) }}
 {{- fail "crl.enabled needs scep.enabled: the CRL is published on the SCEP Service (docs/intune.md)" }}
 {{- end }}
@@ -83,7 +86,7 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
   "logger" (dict "format" .Values.ca.logFormat)
   "kms" (dict "type" "awskms" "uri" (printf "awskms:region=%s" .Values.kms.region))
   "db" (dict "type" "postgresql" "dataSource" (include "step-ca.dataSource" .) "database" .Values.db.database)
-  "authority" (dict "enableAdmin" true "provisioners" (list .Values.bootstrapAdmin.provisioner))
+  "authority" (dict "provisioners" .Values.provisioners)
 -}}
 {{- if .Values.scep.enabled }}
 {{- $_ := set $config "insecureAddress" ":9080" }}

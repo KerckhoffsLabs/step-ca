@@ -19,9 +19,8 @@ db:
   host: db.example.test
   passwordSecret:
     name: pg-secret
-bootstrapAdmin:
-  provisioner:
-    type: JWK
-    name: admin
+provisioners:
+  - type: JWK
+    name: ops
     key: {kty: EC, crv: P-256, kid: dummykid, x: dummyx, y: dummyy, use: sig, alg: ES256}
     encryptedKey: dummy.jwe.encrypted.key.value

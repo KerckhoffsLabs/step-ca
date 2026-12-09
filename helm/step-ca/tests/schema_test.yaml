@@ -22,9 +22,12 @@ tests:
   - it: requires db.passwordSecret.name
     set: {db.passwordSecret.name: ""}
     asserts: [{failedTemplate: {errorPattern: 'passwordSecret'}}]
-  - it: requires bootstrapAdmin.provisioner
-    set: {bootstrapAdmin.provisioner: null}
-    asserts: [{failedTemplate: {errorPattern: 'provisioner'}}]
+  - it: requires at least one provisioner
+    set: {provisioners: []}
+    asserts: [{failedTemplate: {errorPattern: 'provisioners'}}]
+  - it: requires a provisioner type and name
+    set: {provisioners: [{name: x}]}
+    asserts: [{failedTemplate: {errorPattern: 'type'}}]
   - it: requires certificates.root without an existing ConfigMap
     set: {certificates.root: ""}
     asserts: [{failedTemplate: {errorPattern: 'certificates.root'}}]
