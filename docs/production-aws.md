@@ -157,13 +157,18 @@ kubectl -n $NAMESPACE run psql --rm -it --image=postgres:18 --restart=Never -- \
   psql "host=$RDS_HOST user=postgres dbname=postgres sslmode=require"
 ```
 
-`psql` asks for the master password (the first one). Then, with the `stepca` password (the second):
+`psql` asks for the master password (the first one). Then create the role, give it the `stepca`
+password (the second) when `\password` asks for it, and create the database:
 
 ```sql
-CREATE ROLE stepca LOGIN PASSWORD 'the-stepca-password';
+CREATE ROLE stepca LOGIN;
+\password stepca
 GRANT stepca TO postgres;
 CREATE DATABASE stepca OWNER stepca;
 ```
+
+`\password` sends the password hashed, so it never appears in a SQL statement, which PostgreSQL
+could log.
 
 The `GRANT` is needed because the RDS master user isn't a real superuser: since PostgreSQL 16 it
 must be a member of a role to create a database owned by it.
@@ -173,10 +178,14 @@ step-ca creates its own tables on first start.
 Give step-ca the `stepca` password in a Secret:
 
 ```bash
-kubectl -n $NAMESPACE create secret generic step-ca-db --from-literal=password="$(
+kubectl -n $NAMESPACE create secret generic step-ca-db --from-file=password=<(
   aws secretsmanager get-secret-value --query SecretString --output text \
-    --secret-id "$(terraform -chdir=$REPO/terraform/step-ca output -raw db_stepca_secret_arn)")"
+    --secret-id "$(terraform -chdir=$REPO/terraform/step-ca output -raw db_stepca_secret_arn)" \
+  | tr -d '\n')
 ```
+
+The password reaches `kubectl` through a file descriptor, never on its command line; `tr` drops
+the newline the AWS CLI adds.
 
 Give step-ca the RDS certificate authorities so it can verify the database's certificate
 (`sslmode=verify-full`). The step-ca image is minimal and doesn't contain them:
@@ -186,19 +195,29 @@ curl -fsSo rds-ca.pem https://truststore.pki.rds.amazonaws.com/global/global-bun
 kubectl -n $NAMESPACE create configmap rds-ca-bundle --from-file=ca.pem=rds-ca.pem
 ```
 
-To rotate the `stepca` password, bump `secret_string_wo_version` in `rds.tf`, apply, then run
-`ALTER ROLE stepca PASSWORD '...'` and update the Secret. If you sync the password some other way
+To rotate the `stepca` password, bump `secret_string_wo_version` in `rds.tf` and apply. Then, in
+`psql` as above, run `\password stepca` with the new password, and replace the Secret: the same
+`kubectl create secret` command with `--dry-run=client -o yaml | kubectl replace -f -` appended.
+Restart step-ca (`kubectl -n $NAMESPACE rollout restart deployment/step-ca`), which reads the
+password when it starts. If you sync the password some other way
 (for example External Secrets from Secrets Manager into `step-ca-db`), only the Secret's name and
 key matter to the chart.
 
 ## 5. Image pull secret (private GHCR package only)
 
-Skip this if the image is public. Otherwise, with a GitHub token that has `read:packages`:
+Skip this if the image is public. Otherwise, with a GitHub token that has `read:packages`, and
+your GitHub user name in place of `GITHUB_USER`:
 
 ```bash
-kubectl -n $NAMESPACE create secret docker-registry ghcr-pull \
-  --docker-server=ghcr.io --docker-username=GITHUB_USER --docker-password="$GHCR_TOKEN"
+read -rs GHCR_TOKEN
+printf '%s:%s' GITHUB_USER "$GHCR_TOKEN" | base64 -w0 \
+  | jq -R '{auths: {"ghcr.io": {auth: .}}}' \
+  | kubectl -n $NAMESPACE create secret generic ghcr-pull \
+      --type=kubernetes.io/dockerconfigjson --from-file=.dockerconfigjson=/dev/stdin
+unset GHCR_TOKEN
 ```
+
+The token goes through pipes only, never on a command line.
 
 and uncomment `imagePullSecrets` in your values.
 
