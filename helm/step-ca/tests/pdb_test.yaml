@@ -1,0 +1,15 @@
+suite: disruption budget limits
+templates:
+  - templates/pdb.yaml
+values:
+  - values/minimal.yaml
+tests:
+  - it: refuses a budget that would block every drain
+    set: {replicaCount: 2, podDisruptionBudget.minAvailable: 2}
+    asserts:
+      - failedTemplate: {errorPattern: 'podDisruptionBudget.minAvailable \(2\) must be lower than replicaCount \(2\)'}
+
+  - it: accepts a percentage, which it can't compare
+    set: {replicaCount: 2, podDisruptionBudget.minAvailable: "50%"}
+    asserts:
+      - equal: {path: spec.minAvailable, value: "50%"}
