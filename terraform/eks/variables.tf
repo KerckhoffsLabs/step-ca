@@ -83,3 +83,9 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "control_plane_log_retention_days" {
+  description = "Days CloudWatch keeps the control plane's logs (api, audit, authenticator)."
+  type        = number
+  default     = 365
+}

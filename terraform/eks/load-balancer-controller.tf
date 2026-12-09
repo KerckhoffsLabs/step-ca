@@ -11,6 +11,8 @@ resource "aws_iam_policy" "load_balancer_controller" {
   policy = file("${path.module}/aws-load-balancer-controller-iam-policy-v3.7.1.json")
 }
 
+# Only for this cluster's controller ServiceAccount, from the session tags EKS Pod Identity sets:
+# no other association, in this cluster or another, can give the role to other pods.
 resource "aws_iam_role" "load_balancer_controller" {
   name = "${var.cluster_name}-aws-load-balancer-controller"
   assume_role_policy = jsonencode({
@@ -19,6 +21,13 @@ resource "aws_iam_role" "load_balancer_controller" {
       Effect    = "Allow"
       Principal = { Service = "pods.eks.amazonaws.com" }
       Action    = ["sts:AssumeRole", "sts:TagSession"]
+      Condition = {
+        StringEquals = {
+          "aws:RequestTag/eks-cluster-arn"            = aws_eks_cluster.this.arn
+          "aws:RequestTag/kubernetes-namespace"       = "kube-system"
+          "aws:RequestTag/kubernetes-service-account" = "aws-load-balancer-controller"
+        }
+      }
     }]
   })
 }
