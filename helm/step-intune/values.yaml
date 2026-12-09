@@ -33,7 +33,8 @@ intune:
   resourceUrl: ""
   appId: ""
 
-# Required. Existing Secret with the bridge's three secrets, read into its environment.
+# Required. Existing Secret with the bridge's secrets, read into its environment: the Entra client
+# secret and, unless webhook.allowUnsigned, the two webhook secrets.
 secrets:
   existingSecret: ""
   # Key names in that Secret.
@@ -41,6 +42,13 @@ secrets:
   # Printed by `step ca provisioner webhook add` for the SCEPCHALLENGE and NOTIFYING webhooks.
   validateSecretKey: SCEP_VALIDATE_SECRET
   notifySecretKey: SCEP_NOTIFY_SECRET
+
+# Only for step-ca provisioners defined in ca.json (remote administration off), which can't hold a
+# webhook secret: step-ca then signs its calls with an empty key, which anyone can reproduce. The
+# bridge accepts them, and the webhook secret keys above aren't read. Requires clientAuth, which then
+# is the only check: /validate and /notify answer only step-ca's own certificate.
+webhook:
+  allowUnsigned: false
 
 # Required. Existing kubernetes.io/tls Secret with the bridge's certificate, issued by step-ca for
 # the Service's name (e.g. step-intune.<namespace>.svc). step-ca requires HTTPS for webhooks.

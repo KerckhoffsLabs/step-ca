@@ -49,6 +49,7 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.secrets.existingSecret }}
                   key: {{ .Values.secrets.clientSecretKey }}
+            {{- if not .Values.webhook.allowUnsigned }}
             - name: SCEP_VALIDATE_SECRET
               valueFrom:
                 secretKeyRef:
@@ -59,6 +60,7 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.secrets.existingSecret }}
                   key: {{ .Values.secrets.notifySecretKey }}
+            {{- end }}
             {{- if .Values.extraCACerts.configMap }}
             # Added to the image's public CAs (SSL_CERT_FILE keeps its default).
             - name: SSL_CERT_DIR

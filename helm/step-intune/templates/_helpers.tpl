@@ -56,6 +56,9 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
   "logging" (include "step-intune.loggingConfig" . | fromYaml)
   "intune" $intune
 -}}
+{{- if .Values.webhook.allowUnsigned }}
+{{- $_ := set $config "webhook" (dict "allow_unsigned" true) -}}
+{{- end }}
 {{- toYaml $config | trimSuffix "\n" }}
 {{- end }}
 
@@ -111,6 +114,9 @@ environment, the provisioner's key and password from mounted files. */}}
 {{- if not .Values.revoke.existingSecret }}
 {{- fail "revoke.existingSecret is required with revoke.enabled: the Secret with the intune-revoke provisioner's encrypted key and password (docs/intune.md)" }}
 {{- end }}
+{{- end }}
+{{- if and .Values.webhook.allowUnsigned (not (and .Values.clientAuth.caConfigMap .Values.clientAuth.dnsNames)) }}
+{{- fail "webhook.allowUnsigned needs clientAuth (caConfigMap and dnsNames): without it /validate and /notify accept anyone (docs/intune.md)" }}
 {{- end }}
 {{- if and .Values.clientAuth.dnsNames (not .Values.clientAuth.caConfigMap) }}
 {{- fail "clientAuth.caConfigMap is required with clientAuth.dnsNames: the ConfigMap with step-ca's root certificate" }}
