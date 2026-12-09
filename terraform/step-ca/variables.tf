@@ -56,6 +56,22 @@ variable "root_key_enabled" {
   default     = false
 }
 
+variable "ca_key_signer_arns" {
+  description = <<-EOT
+    IAM principals, besides step-ca, that may sign with the CA keys: whoever runs the key ceremony,
+    the intermediate's renewal and the RA certificate (docs/pki-setup.md, docs/intune.md). Role or
+    user ARNs; wildcards allowed (ArnLike), e.g. an SSO permission set's role:
+    arn:aws:iam::<account>:role/aws-reserved/sso.amazonaws.com/<region>/AWSReservedSSO_PkiAdmin_*.
+    The key policies deny kms:Sign to every other principal, even one whose IAM policy allows it.
+  EOT
+  type        = list(string)
+
+  validation {
+    condition     = length(var.ca_key_signer_arns) > 0
+    error_message = "ca_key_signer_arns needs at least one principal: without one, no one could sign the root or renew the intermediate."
+  }
+}
+
 variable "intermediate_replica_key_arns" {
   description = "ARNs of replicas of the intermediate key in other regions (disaster recovery), which step-ca may also sign with."
   type        = list(string)

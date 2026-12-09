@@ -391,7 +391,14 @@ Allow the step-ca role to use the replica too: add its ARN to `intermediate_repl
 intermediate_replica_key_arns = ["arn:aws:kms:<DR_REGION>:<ACCOUNT_ID>:key/<INT_KEY_ID>"]
 ```
 
-The replica itself isn't managed by Terraform.
+The replica itself isn't managed by Terraform, and its key policy is a copy, made once: a later
+change to the primary's policy (by Terraform, for example `ca_key_signer_arns`) doesn't reach it.
+Copy it again after each such change:
+
+```bash
+aws kms put-key-policy --key-id "$INT_KEY_ID" --region $DR_REGION --policy-name default \
+  --policy "$(aws kms get-key-policy --key-id "$INT_KEY_ID" --query Policy --output text)"
+```
 
 A step-ca deployment in that region uses the same certificates, the same `INT_KEY_URI`, and
 `kms.region: <DR_REGION>`. Certificates it issues chain to the same root.

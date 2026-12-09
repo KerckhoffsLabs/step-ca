@@ -21,6 +21,7 @@ mock_provider "aws" {
   override_data {
     target = data.aws_eks_cluster.this
     values = {
+      arn = "arn:aws:eks:us-east-1:111111111111:cluster/t"
       vpc_config = [{
         subnet_ids                = ["subnet-a", "subnet-b"]
         cluster_security_group_id = "sg-cluster"
@@ -43,7 +44,8 @@ mock_provider "aws" {
 }
 
 variables {
-  cluster_name = "t"
+  cluster_name       = "t"
+  ca_key_signer_arns = ["arn:aws:iam::111111111111:role/pki-ceremony"]
 }
 
 run "path_a_creates_both_keys" {
@@ -273,5 +275,57 @@ run "scep_ra_secret_readable_by_step_ca_only" {
   assert {
     condition     = output.scep_ra_secret_arn == aws_secretsmanager_secret.scep_ra[0].arn
     error_message = "scep_ra_secret_arn must name the RA key secret."
+  }
+}
+
+run "intermediate_signs_only_for_step_ca_and_signers" {
+  command = apply
+
+  assert {
+    condition = one([
+      for s in jsondecode(aws_kms_key.intermediate.policy).Statement : (
+        s.Effect == "Deny" && s.Principal.AWS == "*" && s.Action == "kms:Sign" &&
+        toset(s.Condition.ArnNotLike["aws:PrincipalArn"]) == toset([aws_iam_role.step_ca.arn, "arn:aws:iam::111111111111:role/pki-ceremony"])
+      ) if s.Sid == "OnlyStepCaAndSignersSign"
+    ])
+    error_message = "The intermediate key must deny kms:Sign to everyone but step-ca and ca_key_signer_arns."
+  }
+}
+
+run "root_signs_only_for_signers" {
+  command = apply
+
+  assert {
+    condition = one([
+      for s in jsondecode(aws_kms_key.root[0].policy).Statement : (
+        s.Effect == "Deny" && s.Principal.AWS == "*" && s.Action == "kms:Sign" &&
+        s.Condition.ArnNotLike["aws:PrincipalArn"] == ["arn:aws:iam::111111111111:role/pki-ceremony"]
+      ) if s.Sid == "OnlySignersSign"
+    ])
+    error_message = "The root key must deny kms:Sign to everyone but ca_key_signer_arns."
+  }
+}
+
+run "signers_required" {
+  command = plan
+
+  variables {
+    ca_key_signer_arns = []
+  }
+
+  expect_failures = [var.ca_key_signer_arns]
+}
+
+run "step_ca_role_trusts_only_its_service_account" {
+  command = apply
+
+  assert {
+    condition = jsondecode(aws_iam_role.step_ca.assume_role_policy).Statement[0].Condition.StringEquals == {
+      "aws:SourceAccount"                         = "111111111111"
+      "aws:RequestTag/eks-cluster-arn"            = "arn:aws:eks:us-east-1:111111111111:cluster/t"
+      "aws:RequestTag/kubernetes-namespace"       = "kerckhoffslabs"
+      "aws:RequestTag/kubernetes-service-account" = "step-ca"
+    }
+    error_message = "The step-ca role must be assumable only for its cluster, namespace and ServiceAccount."
   }
 }

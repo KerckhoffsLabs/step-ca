@@ -18,7 +18,18 @@ resource "aws_eks_cluster" "this" {
     public_access_cidrs     = var.endpoint_public_access ? var.endpoint_public_access_cidrs : null
   }
 
-  depends_on = [aws_iam_role_policy_attachment.cluster]
+  # Who did what through the Kubernetes API (audit), and who signed in (authenticator): running a
+  # pod as step-ca's ServiceAccount, or reading its Secrets, leaves a trace.
+  enabled_cluster_log_types = ["api", "audit", "authenticator"]
+
+  depends_on = [aws_iam_role_policy_attachment.cluster, aws_cloudwatch_log_group.cluster]
+}
+
+# EKS writes the control plane's logs here; created first, so that it has a retention and Terraform
+# owns it.
+resource "aws_cloudwatch_log_group" "cluster" {
+  name              = "/aws/eks/${var.cluster_name}/cluster"
+  retention_in_days = var.control_plane_log_retention_days
 }
 
 resource "aws_eks_node_group" "this" {

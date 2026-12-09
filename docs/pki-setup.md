@@ -70,6 +70,9 @@ key_spec_intermediate = "ECC_NIST_P256"
 
 # Path A (new root in KMS): true. Path B (existing root): false.
 create_root_key = true
+
+# Who may sign with the keys besides step-ca: the IAM role you run this guide with.
+ca_key_signer_arns = ["arn:aws:iam::123456789012:role/pki-admin"]
 ```
 
 The rest are shell variables, used by the commands below:
@@ -100,6 +103,13 @@ How to choose:
 - **Lifetimes.** The intermediate's lifetime is how often you'll repeat the
   [renewal](#renewing-the-intermediate) step with the root. Leaf certificate lifetimes are set
   per provisioner later, not here.
+- **Signers.** The key policies deny signing to every principal but step-ca (intermediate only) and
+  `ca_key_signer_arns`, even one whose IAM policy allows `kms:*`: an administrator can manage the
+  keys, not sign certificates with them. List the role you run this ceremony, the intermediate's
+  renewal and Intune's RA certificate with. Give the role's ARN, not the `assumed-role` session ARN
+  `aws sts get-caller-identity` prints; for an IAM Identity Center permission set, a wildcard
+  matches its generated role (`arn:aws:iam::<account>:role/aws-reserved/sso.amazonaws.com/*/AWSReservedSSO_PkiAdmin_*`).
+  A wrong list blocks only signing: fix it and apply again.
 
 ## 2. Create the KMS keys
 
