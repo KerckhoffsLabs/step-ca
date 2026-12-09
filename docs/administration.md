@@ -1,12 +1,14 @@
 # Administration
 
-step-ca runs with **remote administration** on. Provisioners (which clients may get certificates,
-and how) and admins (who may change provisioners) live in the database. You manage them with
-`step ca provisioner …` and `step ca admin …` against the running CA, without redeploying.
+The CA's configuration is code. Provisioners (which clients may get certificates, and how) are
+Helm values, rendered into `ca.json`, and step-ca runs with remote administration **off**: there's
+no admin API, no admin users, and no `step ca provisioner …` or `step ca admin …` against the
+running CA. To change a provisioner, change the values, have the change reviewed, and run
+`helm upgrade`. The upgrade restarts every step-ca replica, one at a time, on the same
+configuration, so no replica ever serves an old set of provisioners.
 
-The `admin` provisioner in `ca.json` (from [pki-setup.md](pki-setup.md#5-create-the-bootstrap-admin-provisioner))
-is only used on the very first start, when step-ca copies it into the database. Editing it in the
-Helm values afterwards has no effect.
+The database (PostgreSQL) keeps what step-ca records while it runs: the certificates it issued,
+revocations, the CRL, used one-time tokens and ACME state. See [Where this state lives](#where-this-state-lives).
 
 ## Connect your `step` CLI
 
@@ -22,149 +24,69 @@ step ca bootstrap --ca-url https://ca.internal.example.com \
 Locally, the URL is `https://ca.kerckhoffslabs.local`, the CA's load balancer, named in
 `/etc/hosts` (see [local-development.md](local-development.md#7-get-a-test-certificate)).
 
-## How admin login works
-
-Every admin command authenticates you with a short-lived token from an admin's provisioner. Without
-flags, `step` asks which provisioner to use and for its password. It first prints
-`No admin credentials found. You must login to execute admin commands.`; that's normal.
-
-To avoid the prompts, pass:
-
-```bash
---admin-provisioner <provisioner> --admin-subject <admin name> [--admin-password-file <file>]
-```
-
-Right after installation there's exactly one admin: the super admin **`step`**, on the **`admin`**
-provisioner, with the password you chose in pki-setup.md:
-
-```bash
-step ca admin list --admin-provisioner admin --admin-subject step
-```
-
-```text
-SUBJECT   PROVISIONER   TYPE
-step      admin (JWK)   SUPER_ADMIN
-```
-
-## Reserve the CA's names
-
-Without a policy, any provisioner that lets the requester choose the names (JWK, X5C, OIDC, ...)
-issues a certificate for the CA's own name, valid for both server and client authentication. (ACME
-first makes the requester prove control of the name.) Whoever
-holds such a provisioner's password could then pass for step-ca: to clients, and to the Intune
-bridge, which accepts webhook calls from a client certificate carrying step-ca's name
-([intune.md](intune.md#6-install-the-bridge)). Deny the CA's names for the whole CA, once, right
-after installation:
-
-```bash
-step ca policy authority x509 deny dns ca.internal.example.com
-```
-
-List every entry of `ca.dnsNames`: names with `deny dns`, IP addresses with `deny ip`. step-ca
-applies the policy at once and keeps it in the database. It doesn't affect step-ca's own TLS
-certificate, which step-ca issues to itself without the policy. When you add a name to
-`ca.dnsNames` (for example the public name of an internet-facing CA,
-[production-aws.md](production-aws.md#exposure-internal-or-internet-facing)), add it here too.
-
-Check that the name is refused:
-
-```bash
-step ca certificate ca.internal.example.com test.crt test.key --provisioner admin
-```
-
-```text
-The request was forbidden by the certificate authority: dns name "ca.internal.example.com" not allowed
-```
-
-Why for the whole CA: open-source step-ca with a database refuses policies on a single provisioner
-(`operation not supported in standalone mode`). A CA-wide policy that only denies these names
-restricts nothing else, devices' certificates included.
-
-What it doesn't cover: a wildcard certificate such as `*.internal.example.com`. step-ca's policies
-can't deny a literal wildcard name without an allow list, and TLS clients accept a wildcard
-certificate for the CA's name. The Intune bridge doesn't: it compares the names exactly. Like
-every other service's name, that one is guarded by who holds the provisioners.
-
-## Replace the default admin
-
-`step` is a shared, generic login. Give each person their own admin instead, then remove `step`.
-
-1. Create a provisioner for the new admin. `--create` generates its key pair; `step` asks for the
-   new admin's password:
-
-   ```bash
-   step ca provisioner add alice --type JWK --create \
-     --admin-provisioner admin --admin-subject step
-   ```
-
-2. Make `alice@example.com` a super admin on that provisioner:
-
-   ```bash
-   step ca admin add alice@example.com alice --super \
-     --admin-provisioner admin --admin-subject step
-   ```
-
-3. Log in as the new admin and check:
-
-   ```bash
-   step ca admin list --admin-provisioner alice --admin-subject alice@example.com
-   ```
-
-4. Remove the default admin:
-
-   ```bash
-   step ca admin remove step --admin-provisioner alice --admin-subject alice@example.com
-   ```
-
-   After that, logging in as `step` fails with
-   `unable to load admin with subject(s) [step step] and provisioner 'admin'`.
-
-Repeat steps 1 and 2 for each admin. Leave out `--super` for an admin who may manage provisioners
-but not other admins.
-
-The `admin` **provisioner** still exists after this, and anyone with its password can still get
-certificates for any name. Once your own admins work, remove it too, unless you use it to issue
-certificates:
-
-```bash
-step ca provisioner remove admin --admin-provisioner alice --admin-subject alice@example.com
-```
-
-In production, consider an **OIDC provisioner** for admins (`step ca provisioner add … --type OIDC`),
-so admin logins go through your identity provider instead of shared JWK passwords.
-
-## Manage provisioners
-
-The provisioners decide which clients can get certificates. The examples below run as the admin
-`alice`; add `--admin-provisioner alice --admin-subject alice@example.com` to each, or let `step`
-prompt.
-
-List them. This needs no admin login:
+List the provisioners the CA serves. Anyone who can reach the CA can:
 
 ```bash
 step ca provisioner list | jq -r '.[] | "\(.name)\t\(.type)"'
 ```
 
-### Add a JWK provisioner (scripts and services with a password)
+## The provisioners file
+
+Keep the provisioners in a values file of their own, `provisioners.json`, next to your other
+deployment values, in your deployment repository (the production values files in this repository
+are git-ignored). It holds `{"provisioners": [...]}`, each entry a provisioner object as step-ca's
+documentation describes it for `ca.json`. JSON is valid YAML, so Helm reads it with `-f`; `jq`
+edits it. The first entry, `ops`, comes from [pki-setup.md](pki-setup.md#5-create-the-first-provisioner).
+
+None of it is secret: a JWK provisioner's private key is encrypted with its password, which stays
+with whoever uses the provisioner. The chart refuses the settings that would put a secret in
+`ca.json` (a webhook `secret`, `bearerToken` or `basicAuth`, a static SCEP `challenge`), and step-ca
+would ignore the webhook ones anyway.
+
+Apply a change, after review:
 
 ```bash
-step ca provisioner add services --type JWK --create \
-  --x509-default-dur 24h --x509-max-dur 720h
+helm upgrade step-ca helm/step-ca -n $NAMESPACE --reset-then-reuse-values \
+  -f helm/step-ca/env/production/values.yaml -f provisioners.json
+kubectl -n $NAMESPACE rollout status deployment/step-ca
+step ca provisioner list | jq -r '.[].name'
 ```
 
-A client then gets a certificate with:
+### Add a JWK provisioner (scripts and services with a password)
+
+Create its key pair. `step` asks for the provisioner's password: use a long random one (for example
+`openssl rand -base64 24`) and give it to the service that will use the provisioner. Its encrypted
+private key is published on the CA's `/provisioners` endpoint, so anyone can try to guess the
+password offline.
+
+```bash
+step crypto jwk create services.pub.json services.key.json --kty EC --curve P-256 --use sig
+jq --argjson key "$(cat services.pub.json)" \
+   --arg enc "$(step crypto jose format < services.key.json)" \
+   '.provisioners += [{type: "JWK", name: "services", key: $key, encryptedKey: $enc,
+     claims: {defaultTLSCertDuration: "24h", maxTLSCertDuration: "720h"}}]' \
+   provisioners.json > provisioners.new && mv provisioners.new provisioners.json
+shred -u services.key.json
+```
+
+After the upgrade, a client gets a certificate with:
 
 ```bash
 step ca certificate myservice.example.com svc.crt svc.key --provisioner services
 ```
 
+A JWK provisioner issues any name it's asked for. To fix the names instead, give it an X.509
+template (`options.x509.template`), as intune.md does for the bridge's certificate.
+
 ### Add an ACME provisioner (certbot, cert-manager, Caddy, ...)
 
 ```bash
-step ca provisioner add acme --type ACME
+jq '.provisioners += [{type: "ACME", name: "acme"}]' \
+   provisioners.json > provisioners.new && mv provisioners.new provisioners.json
 ```
 
-ACME clients use the directory URL `https://<ca-name>/acme/acme/directory`. Check it answers:
+After the upgrade, ACME clients use the directory URL `https://<ca-name>/acme/acme/directory`.
+Check it answers:
 
 ```bash
 curl -s --cacert root_ca.crt https://ca.internal.example.com/acme/acme/directory | jq .
@@ -178,10 +100,12 @@ to reach the clients to validate the HTTP-01 or TLS-ALPN-01 challenges.
 For example, the default and maximum certificate lifetimes:
 
 ```bash
-step ca provisioner update acme --x509-default-dur 72h --x509-max-dur 168h
+jq '(.provisioners[] | select(.name == "acme") | .claims) =
+      {defaultTLSCertDuration: "72h", maxTLSCertDuration: "168h"}' \
+   provisioners.json > provisioners.new && mv provisioners.new provisioners.json
 ```
 
-Check the result:
+After the upgrade:
 
 ```bash
 step ca provisioner list | jq '.[] | select(.name=="acme") | .claims'
@@ -190,14 +114,15 @@ step ca provisioner list | jq '.[] | select(.name=="acme") | .claims'
 ### Remove a provisioner
 
 ```bash
-step ca provisioner remove acme
+jq 'del(.provisioners[] | select(.name == "acme"))' \
+   provisioners.json > provisioners.new && mv provisioners.new provisioners.json
 ```
 
-Certificates already issued by it stay valid until they expire.
+Certificates already issued by it stay valid until they expire or are revoked.
 
 ### SCEP
 
-SCEP (used, for example, by Microsoft Intune) has its own provisioner type, `--type SCEP`. SCEP
+SCEP (used, for example, by Microsoft Intune) has its own provisioner type, `SCEP`. SCEP
 clients encrypt their requests to an RSA key, the **RA key**, and step-ca signs its replies with
 the same key.
 
@@ -206,17 +131,101 @@ PKCS#1 v1.5, which AWS KMS can't decrypt (it only supports RSA-OAEP), and a KMS 
 decrypt and sign. That includes the intermediate key: don't rely on step-ca's default of using the
 intermediate for SCEP. Give every SCEP provisioner its own RA key instead, mounted into step-ca from
 Secrets Manager by the chart (`scep.raKey`) and referenced by path:
-`--scep-decrypter-key-uri "softkms:path=/etc/step-ca/scep/ra.key"`.
-
-After adding a SCEP provisioner, restart step-ca: it registers `/scep/<provisioner>` only when it
-starts.
+`"decrypterKeyURI": "softkms:path=/etc/step-ca/scep/ra.key"`.
 
 For Intune, the whole setup (RA key, SCEP-only endpoint, webhooks, the step-intune bridge, the
 revocation CronJob and its revoke-only provisioner, and the Intune profiles) is in
 [intune.md](intune.md).
 
+## Reserve the CA's names
+
+Without a policy, any provisioner that lets the requester choose the names (JWK, X5C, OIDC, ...)
+issues a certificate for the CA's own name, valid for both server and client authentication. (ACME
+first makes the requester prove control of the name.) Whoever holds such a provisioner's password
+could then pass for step-ca: to clients, and to the Intune bridge, which accepts webhook calls only
+from a client certificate carrying step-ca's name ([intune.md](intune.md#6-install-the-bridge)).
+
+The chart prevents it: `ca.json` always carries a CA-wide policy denying every `ca.dnsNames` entry
+(names under `x509.deny.dns`, IP addresses under `x509.deny.ip`). Add a name to `ca.dnsNames` and
+it's denied too. The optional `policy` value adds rules of your own (the `authority.policy` object
+of `ca.json`), but can't remove these. The policy doesn't affect step-ca's own TLS certificate,
+which step-ca issues to itself without it.
+
+Check that the name is refused:
+
+```bash
+step ca certificate ca.internal.example.com test.crt test.key --provisioner ops
+```
+
+```text
+The request was forbidden by the certificate authority: dns name "ca.internal.example.com" not allowed
+```
+
+What it doesn't cover: a wildcard certificate such as `*.internal.example.com`. step-ca's policies
+can't deny a literal wildcard name without an allow list, which would also restrict every other
+certificate, devices' included. TLS clients accept a wildcard certificate for the CA's name; the
+Intune bridge doesn't: it compares the names exactly. Like every other service's name, that one is
+guarded by who holds the provisioners.
+
+## Migrate from remote administration
+
+Up to chart versions with `bootstrapAdmin`, step-ca ran with remote administration on: provisioners
+and admins lived in the database, and each replica read them only when it started. The chart now
+refuses `bootstrapAdmin` (`bootstrapAdmin was replaced by provisioners`). To move an existing CA:
+
+1. **Export the provisioners.** The list is public, so no admin login is needed:
+
+   ```bash
+   step ca provisioner list \
+     | jq '{provisioners: [.[] | select(.name != "admin")]}' > provisioners.json
+   ```
+
+   The output carries no database-only fields, so the objects work as they are in `ca.json`. Keep
+   `admin` only if you use it to issue certificates. step-ca never exports a webhook's secret;
+   the next step replaces it.
+
+   A CA-wide policy you set with `step ca policy authority` stays behind in the database. The
+   chart now denies `ca.dnsNames` by itself; carry any other rule into the `policy` value
+   (`step ca policy authority view` shows IP entries as `ips`; in `ca.json` the key is `ip`).
+
+2. **Switch the Intune bridge to unsigned webhook calls**, if you run it: in its values, set
+   `webhook.allowUnsigned: true` (it needs `clientAuth`, which [intune.md](intune.md#6-install-the-bridge)
+   already sets), and upgrade it. From then on it no longer accepts the old signatures, so
+   enrollments fail until the next step is done: run them back to back.
+
+3. **Upgrade step-ca** without `bootstrapAdmin`, with the provisioners file.
+   `--reset-then-reuse-values` would carry the old `bootstrapAdmin` value along, so pass every
+   value again, as at installation ([production-aws.md](production-aws.md#6-install-step-ca)):
+
+   ```bash
+   helm upgrade step-ca helm/step-ca -n $NAMESPACE --reset-values \
+     -f helm/step-ca/env/production/values.yaml -f provisioners.json \
+     --set-file certificates.root=$PKI/root_ca.crt \
+     --set-file certificates.intermediate=$PKI/intermediate_ca.crt \
+     --set kms.intermediateKey="$INT_KEY_URI"
+   ```
+
+4. **Check:** `step ca provisioner list` shows the same provisioners; a device enrolls; the
+   revocation CronJob's next run succeeds; step-issuer renews the bridge's certificate. Certificates
+   issued before the migration renew and revoke as before: step-ca finds their provisioner by name
+   and key in `ca.json` just as it did in the database.
+
+5. **Then** remove the two webhook secrets from the bridge's Secret (they're no longer read), and
+   move to two replicas (`replicaCount: 2`).
+
+**Rollback:** `helm rollback` step-ca, and the bridge with `webhook.allowUnsigned: false`. step-ca
+then reads the provisioners and admins from the database again, as they were before the
+migration: changes made in `provisioners.json` since aren't there. This needs the webhook secrets
+still in the bridge's Secret, which is why step 5 comes last.
+
 ## Where this state lives
 
-Provisioners and admins are rows in the step-ca database (PostgreSQL). They survive pod restarts
-and upgrades. Back up the database as you would any production database; restoring it restores the
-provisioners and admins. The CA keys are not in it: they stay in KMS.
+| What | Where | Backed up by |
+| --- | --- | --- |
+| Provisioners, CA-wide policy | `provisioners.json` and your values, in your deployment repository | Git |
+| Issued certificates, revocations, CRL, used one-time tokens, ACME accounts and orders | PostgreSQL | your database backups |
+| CA keys | AWS KMS | KMS (never exported) |
+
+A database restored from a backup brings back the issued certificates and revocations as of that
+backup; the provisioners come from the values either way. After a migration, the old `provisioners`
+and `admins` tables stay in the database, unused.

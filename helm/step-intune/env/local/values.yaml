@@ -27,6 +27,11 @@ clientAuth:
   caConfigMap: step-ca-certs
   dnsNames: [step-ca.kerckhoffslabs.svc]
 
+# step-ca's provisioners are in ca.json, which can't hold a webhook secret: step-ca signs its calls
+# with an empty key. Accept them; clientAuth above is then the only check (docs/intune.md, step 6).
+webhook:
+  allowUnsigned: true
+
 # The mock's certificate is issued by the local CA: trust its root (the step-ca chart's ConfigMap).
 extraCACerts:
   configMap: step-ca-certs

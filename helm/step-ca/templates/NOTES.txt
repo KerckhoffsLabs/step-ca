@@ -15,10 +15,8 @@ They come from the values: change them with helm upgrade (docs/administration.md
 
 SCEP is on. Devices enroll through svc/{{ include "step-ca.fullname" . }}-scep (HTTP listener: /scep and /crl only).
 The RA key comes from the Secrets Manager secret {{ .Values.scep.raKey.secretsManager.secret }}: step-ca
-doesn't start until it can read it. Create the SCEP provisioner with the mounted RA key:
-  --scep-decrypter-key-uri "softkms:path=/etc/step-ca/scep/{{ .Values.scep.raKey.key }}"
-then restart step-ca, which registers /scep/<provisioner> only at startup:
-  kubectl -n {{ .Release.Namespace }} rollout restart deployment/{{ include "step-ca.fullname" . }}
+doesn't start until it can read it. A SCEP provisioner refers to the mounted RA key as
+  "decrypterKey": "softkms:path=/etc/step-ca/scep/{{ .Values.scep.raKey.key }}"
 {{- if .Values.ingress.enabled }}
 Public endpoint, once the load balancer is up and {{ .Values.ingress.host }} points to it:
   https://{{ .Values.ingress.host }}/scep/<provisioner>{{ if .Values.crl.enabled }}, and the CRL at http://{{ .Values.ingress.host }}/crl{{ end }}

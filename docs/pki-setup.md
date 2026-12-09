@@ -10,7 +10,7 @@ It produces four things, which you pass to the Helm chart:
 | `root_ca.crt` | Root CA certificate (PEM) | No |
 | `intermediate_ca.crt` | Intermediate CA certificate (PEM) | No |
 | `$INT_KEY_URI` | KMS URI of the intermediate key, e.g. `awskms:key-id=mrk-…` | No |
-| `admin-provisioner.json` | The first admin provisioner (public key + password-encrypted private key) | No, but keep its **password** in your password manager |
+| `provisioners.json` | The provisioners values file, with the first provisioner `ops` (public key + password-encrypted private key) | No, but keep its **password** in your password manager |
 
 The CA's private keys are created inside AWS KMS, by Terraform (`terraform/step-ca`), and never
 leave it. Run this from an operator workstation, not from the cluster: the step-ca image has no
@@ -195,36 +195,36 @@ step certificate key intermediate_ca.crt > cert_pub.pem
 cmp kms_pub.pem cert_pub.pem && echo "key matches"
 ```
 
-## 5. Create the bootstrap admin provisioner
+## 5. Create the first provisioner
 
-step-ca runs with remote administration on. On its first start it needs one JWK provisioner to make
-the first super admin (named `step`). Without one it would ask for a password interactively, which
-a pod can't answer. Create it here:
+step-ca needs at least one provisioner, and its provisioners are Helm values
+([administration.md](administration.md#the-provisioners-file)). The first one is a JWK provisioner,
+`ops`, for operators: it issues certificates for any name, to whoever has its password. Create its
+key pair:
 
 ```bash
-step crypto jwk create admin.pub.json admin.key.json --kty EC --curve P-256 --use sig
+step crypto jwk create ops.pub.json ops.key.json --kty EC --curve P-256 --use sig
 ```
 
 `step` asks for a password. **Use a long random password** (for example
-`openssl rand -base64 24`) and store it in your password manager. It's how admins log in to the CA
-until you add named admins, and it's never stored in the cluster.
+`openssl rand -base64 24`) and store it in your password manager. It's never stored in the cluster.
 
 It must be strong because the *encrypted* private key isn't secret: step-ca publishes every JWK
 provisioner's `encryptedKey` on its public `/provisioners` endpoint. Anyone who can reach the CA can
-download it and try to guess the password offline, and guessing it gives them super admin rights and
-the power to issue any certificate. Once named admins exist, remove this provisioner
-([administration.md](administration.md#replace-the-default-admin)).
+download it and try to guess the password offline, and guessing it gives them the power to issue a
+certificate for any name (except the CA's own: the chart denies those).
 
-Combine the public key and the encrypted private key into the provisioner the chart expects:
+Put the public key and the encrypted private key into the provisioners values file:
 
 ```bash
-jq -n --argjson key "$(cat admin.pub.json)" \
-      --arg enc "$(step crypto jose format < admin.key.json)" \
-      '{type: "JWK", name: "admin", key: $key, encryptedKey: $enc}' > admin-provisioner.json
-shred -u admin.key.json
+jq -n --argjson key "$(cat ops.pub.json)" \
+      --arg enc "$(step crypto jose format < ops.key.json)" \
+      '{provisioners: [{type: "JWK", name: "ops", key: $key, encryptedKey: $enc}]}' > provisioners.json
+shred -u ops.key.json
 ```
 
-`encryptedKey` is encrypted with your password, so `admin-provisioner.json` is safe to pass to Helm.
+`encryptedKey` is encrypted with your password, so `provisioners.json` is safe to keep in Git and
+pass to Helm. Further provisioners go into the same file.
 
 ## 6. Hand the outputs to Helm
 
@@ -233,13 +233,13 @@ helm install step-ca helm/step-ca -f <your values file> \
   --set-file certificates.root=root_ca.crt \
   --set-file certificates.intermediate=intermediate_ca.crt \
   --set kms.intermediateKey="$INT_KEY_URI" \
-  --set-json bootstrapAdmin.provisioner="$(cat admin-provisioner.json)"
+  -f provisioners.json
 ```
 
 The environment guides show the full command:
 [local-development.md](local-development.md) and [production-aws.md](production-aws.md).
 
-Keep `root_ca.crt`, `intermediate_ca.crt`, `admin-provisioner.json` and the key IDs somewhere safe
+Keep `root_ca.crt`, `intermediate_ca.crt`, `provisioners.json` and the key IDs somewhere safe
 (they're not secret, but you need them for upgrades). Clients get `root_ca.crt` to trust the CA.
 
 ## Protect the root key (path A, production)

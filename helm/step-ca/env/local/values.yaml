@@ -4,7 +4,10 @@
 # own). The load balancers target the node, through NodePorts, rather than the pods: Floci's load
 # balancers can't reach pods.
 # No secrets here: the database password is in the Secret step-ca-db. The PKI outputs
-# (certificates, key URI, admin provisioner) and db.host are passed on the command line.
+# (certificates, key URI) and db.host are passed on the command line, the provisioners with
+# -f $PKI/provisioners.json.
+
+replicaCount: 2
 
 image:
   # Built locally and pushed to Floci's ECR, which the cluster pulls this name from.

@@ -61,7 +61,7 @@ jobs:
         run: helm lint --strict "$CHART" -f "$CHART/tests/values/minimal.yaml"
 
       # The test fixture fills the values that the docs pass on the command line or that have no
-      # default (certificates, key URI, admin provisioner, IDs, Secret names).
+      # default (certificates, key URI, provisioners, IDs, Secret names).
       - name: Validate rendered manifests
         run: |
           for values in env/local/values.yaml env/production/values.example.yaml; do
