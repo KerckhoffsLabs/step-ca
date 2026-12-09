@@ -14,11 +14,14 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+  # cd-images.yml runs these tests on the commit it releases.
+  workflow_call:
 
 # Cancel superseded runs for the same ref on pull requests; always let every push to main run to
-# completion.
+# completion. The group names this workflow itself: called from cd-images.yml, github.workflow
+# would be the caller's name, and this run would wait for the caller's, which waits for it.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: chart-ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions: {}

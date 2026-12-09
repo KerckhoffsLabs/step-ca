@@ -89,6 +89,10 @@ Add or update the unit tests in `helm/<chart>/tests/` with every chart change.
 Every pull request runs the four CI workflows in full; their jobs and `CodeQL` must pass before
 it merges.
 
+A release is a `vX.Y.Z` tag (or `vX.Y.Z-<pre-release>`) pushed on a commit of `main`.
+`.github/workflows/cd-images.yml` refuses any other tag or commit, runs the chart tests again on
+it, then publishes the images and charts. `:latest` moves only for the highest `X.Y.Z` on `main`.
+
 A change to a guide should have been run, at least on the local setup
 ([local-development.md](docs/local-development.md)); say in the pull request what was and wasn't
 tested.
