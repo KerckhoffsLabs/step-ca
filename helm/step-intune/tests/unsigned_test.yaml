@@ -44,7 +44,7 @@ tests:
           content: {name: INTUNE_CLIENT_SECRET}
           any: true
 
-  # Every template fails; helm stops at the first one it renders, the deployment.
+  # The failure is reported on the deployment, as in clientauth_test.yaml.
   - it: refuses allowUnsigned without clientAuth
     template: templates/deployment.yaml
     set:

@@ -46,7 +46,9 @@ secrets:
 # Only for step-ca provisioners defined in ca.json (remote administration off), which can't hold a
 # webhook secret: step-ca then signs its calls with an empty key, which anyone can reproduce. The
 # bridge accepts them, and the webhook secret keys above aren't read. Requires clientAuth, which then
-# is the only check: /validate and /notify answer only step-ca's own certificate.
+# is the only check: /validate and /notify answer only a certificate with step-ca's name. So the CA
+# must refuse its own names to every provisioner: in its ca.json, authority.policy.x509.deny.dns
+# (and deny.ip) listing every ca.dnsNames entry (docs/administration.md#reserve-the-cas-names).
 webhook:
   allowUnsigned: false
 

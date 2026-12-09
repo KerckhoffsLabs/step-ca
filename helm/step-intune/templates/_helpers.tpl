@@ -93,7 +93,7 @@ environment, the provisioner's key and password from mounted files. */}}
 {{- fail "intune.clientId is required: the application (client) ID of the Entra app registration" }}
 {{- end }}
 {{- if not .Values.secrets.existingSecret }}
-{{- fail "secrets.existingSecret is required: the Secret with the Intune client secret and the two webhook secrets (docs/intune.md)" }}
+{{- fail "secrets.existingSecret is required: the Secret with the Intune client secret and, unless webhook.allowUnsigned, the two webhook secrets (docs/intune.md)" }}
 {{- end }}
 {{- if not .Values.tls.existingSecret }}
 {{- fail "tls.existingSecret is required: the kubernetes.io/tls Secret with the bridge's certificate (docs/intune.md)" }}
@@ -116,7 +116,7 @@ environment, the provisioner's key and password from mounted files. */}}
 {{- end }}
 {{- end }}
 {{- if and .Values.webhook.allowUnsigned (not (and .Values.clientAuth.caConfigMap .Values.clientAuth.dnsNames)) }}
-{{- fail "webhook.allowUnsigned needs clientAuth (caConfigMap and dnsNames): without it /validate and /notify accept anyone (docs/intune.md)" }}
+{{- fail "webhook.allowUnsigned needs clientAuth (caConfigMap and dnsNames): without it /validate and /notify accept anyone (see webhook.allowUnsigned in the chart's values.yaml)" }}
 {{- end }}
 {{- if and .Values.clientAuth.dnsNames (not .Values.clientAuth.caConfigMap) }}
 {{- fail "clientAuth.caConfigMap is required with clientAuth.dnsNames: the ConfigMap with step-ca's root certificate" }}
