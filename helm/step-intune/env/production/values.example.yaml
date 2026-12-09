@@ -45,8 +45,8 @@ revoke:
   # The intermediate's common name: "<CA_NAME> Intermediate CA" from pki-setup.md.
   issuerName: Example Corp Intermediate CA
   stepca:
-    # One of step-ca's ca.dnsNames.
-    url: https://ca.internal.example.com
+    # step-ca's name inside the cluster, which docs/intune.md (step 2) adds to its ca.dnsNames.
+    url: https://step-ca.kerckhoffslabs.svc
     caConfigMap: step-ca-certs
   existingSecret: step-intune-revoke
 

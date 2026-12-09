@@ -204,6 +204,10 @@ can't be optional.
 Uncomment the `scep:`, `ingress:` and `crl:` blocks in your step-ca values,
 `helm/step-ca/env/production/values.yaml` (made from `values.example.yaml` next to it), and set:
 
+- `ca.dnsNames`: add `step-ca.$NAMESPACE.svc`, step-ca's name inside the cluster. step-issuer
+  (step 7) and the revocation CronJob (step 6) call step-ca by it, and step-ca accepts a request
+  only on one of its `ca.dnsNames`. The chart denies it to every provisioner, like the CA's other
+  names;
 - `ingress.host`: `$PKI_HOST`;
 - `alb.ingress.kubernetes.io/certificate-arn`: the ACM certificate's ARN;
 - `alb.ingress.kubernetes.io/scheme`: `internet-facing` or `internal` (see the table above);
@@ -231,7 +235,7 @@ one.
 Then upgrade:
 
 ```bash
-helm upgrade step-ca helm/step-ca -n $NAMESPACE --reset-then-reuse-values -f helm/step-ca/env/production/values.yaml
+helm upgrade step-ca $REPO/helm/step-ca -n $NAMESPACE --reset-then-reuse-values -f $REPO/helm/step-ca/env/production/values.yaml
 kubectl -n $NAMESPACE rollout status deployment/step-ca
 kubectl -n $NAMESPACE get ingress step-ca-scep step-ca-crl
 ```
@@ -393,9 +397,8 @@ shred -u revoke.pass revoke.key revoke.key.json
 `revoke.key` is the provisioner's private key, encrypted with the password: the provisioner's
 `encryptedKey`. The password has no trailing newline, so `--from-file` keeps it exact.
 
-The CronJob calls step-ca's main endpoint, e.g. `https://step-ca.$NAMESPACE.svc`: it must be one of
-the CA's `ca.dnsNames`, since the revoke token is for that address. Add it if it isn't (the chart
-denies it to every provisioner, like the CA's other names).
+The CronJob calls step-ca's main endpoint, `https://step-ca.$NAMESPACE.svc`, which step 2 added to
+the CA's `ca.dnsNames`: the revoke token is for that address.
 
 ## 6. Install the bridge
 
@@ -423,13 +426,13 @@ before then. Install the chart published with the release, like step-ca's
 (`oci://ghcr.io/<owner>/<repo>/charts/step-intune`), or from the checkout:
 
 ```bash
-helm install step-intune helm/step-intune -n $NAMESPACE -f helm/step-intune/env/production/values.yaml
+helm install step-intune $REPO/helm/step-intune -n $NAMESPACE -f $REPO/helm/step-intune/env/production/values.yaml
 ```
 
 The example also turns on the revocation CronJob (`revoke`). Set `revoke.issuerName` to the
 intermediate's common name (`$CA_NAME Intermediate CA` from pki-setup.md; `step certificate inspect
 intermediate_ca.crt --format json | jq -r '.subject.common_name[0]'` prints it), and `revoke.stepca.url`
-to step-ca's address on one of its `ca.dnsNames`. Intune sends only the requests for that issuer,
+to `https://step-ca.$NAMESPACE.svc`, the name step 2 added to `ca.dnsNames`. Intune sends only the requests for that issuer,
 and the command refuses any other: step-ca would otherwise record the revocation of any serial
 number, even one it never issued. To turn the CronJob off, set `revoke.enabled: false`.
 
@@ -439,8 +442,8 @@ Apply the three provisioners (after review, as any provisioner change). The upgr
 step-ca, which registers `/scep/intune` and starts the SCEP listener:
 
 ```bash
-helm upgrade step-ca helm/step-ca -n $NAMESPACE --reset-then-reuse-values \
-  -f helm/step-ca/env/production/values.yaml -f provisioners.json
+helm upgrade step-ca $REPO/helm/step-ca -n $NAMESPACE --reset-then-reuse-values \
+  -f $REPO/helm/step-ca/env/production/values.yaml -f provisioners.json
 kubectl -n $NAMESPACE rollout status deployment/step-ca
 step ca provisioner list | jq -r '.[].name'
 ```

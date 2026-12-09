@@ -55,6 +55,7 @@ export AWS_REGION=eu-west-1
 export ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
 export CLUSTER=step-ca          # cluster_name in both production terraform.tfvars
 export NAMESPACE=kerckhoffslabs
+export PKI=~/step-ca-pki        # the PKI directory: pki-setup.md's outputs
 ```
 
 `TF_ENV` picks the environment's variables and backend files
@@ -211,7 +212,7 @@ CHART=oci://ghcr.io/<owner>/<repo>/charts/step-ca
 CHART_VERSION=X.Y.Z    # the release version, without "v"
 ```
 
-and use `"$CHART" --version "$CHART_VERSION"` instead of `helm/step-ca` in the commands below. If the
+and use `"$CHART" --version "$CHART_VERSION"` instead of `$REPO/helm/step-ca` in the commands below. If the
 package is private, log in first: `helm registry login ghcr.io` with a token that has
 `read:packages`. Installing from a checkout of this repository (`helm/step-ca`) works too; then set
 `image.repository` and `image.tag` yourself.
@@ -232,8 +233,7 @@ Install with **one replica** first: on an empty database, two replicas starting 
 create step-ca's tables, and one of them fails. Then go to two:
 
 ```bash
-PKI=~/step-ca-pki
-helm install step-ca helm/step-ca -n $NAMESPACE -f helm/step-ca/env/production/values.yaml \
+helm install step-ca $REPO/helm/step-ca -n $NAMESPACE -f $REPO/helm/step-ca/env/production/values.yaml \
   -f $PKI/provisioners.json \
   --set-file certificates.root=$PKI/root_ca.crt \
   --set-file certificates.intermediate=$PKI/intermediate_ca.crt \
@@ -246,8 +246,8 @@ kubectl -n $NAMESPACE logs deployment/step-ca | grep -E "Serving"
 The log shows step-ca serving HTTPS. Then switch to the values file's `replicaCount` (2):
 
 ```bash
-helm upgrade step-ca helm/step-ca -n $NAMESPACE --reset-then-reuse-values \
-  -f helm/step-ca/env/production/values.yaml -f $PKI/provisioners.json \
+helm upgrade step-ca $REPO/helm/step-ca -n $NAMESPACE --reset-then-reuse-values \
+  -f $REPO/helm/step-ca/env/production/values.yaml -f $PKI/provisioners.json \
   --set replicaCount=2
 kubectl -n $NAMESPACE rollout status deployment/step-ca
 ```
@@ -338,8 +338,8 @@ kubectl -n $NAMESPACE rollout restart deployment/step-ca
 To change values or move to a new image tag:
 
 ```bash
-helm upgrade step-ca helm/step-ca -n $NAMESPACE --reset-then-reuse-values \
-  -f helm/step-ca/env/production/values.yaml -f $PKI/provisioners.json
+helm upgrade step-ca $REPO/helm/step-ca -n $NAMESPACE --reset-then-reuse-values \
+  -f $REPO/helm/step-ca/env/production/values.yaml -f $PKI/provisioners.json
 ```
 
 `--reset-then-reuse-values` keeps the values you set at install time (certificates, key URI)
