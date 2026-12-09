@@ -3,6 +3,7 @@
   "type": "object",
   "required": ["image", "ca", "kms", "db", "bootstrapAdmin"],
   "properties": {
+    "replicaCount": {"type": "integer", "minimum": 1},
     "image": {
       "type": "object",
       "required": ["repository", "tag"],

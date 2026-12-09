@@ -1,0 +1,68 @@
+suite: high availability
+templates:
+  - templates/pdb.yaml
+  - templates/deployment.yaml
+  - templates/configmap-config.yaml
+  - templates/configmap-certs.yaml
+values:
+  - values/minimal.yaml
+tests:
+  - it: has no disruption budget with one replica
+    template: templates/pdb.yaml
+    asserts: [{hasDocuments: {count: 0}}]
+
+  - it: keeps one step-ca up during drains with two replicas
+    template: templates/pdb.yaml
+    set: {replicaCount: 2}
+    asserts:
+      - isKind: {of: PodDisruptionBudget}
+      - equal: {path: spec.minAvailable, value: 1}
+      - equal:
+          path: spec.selector.matchLabels
+          value: {app.kubernetes.io/name: step-ca, app.kubernetes.io/instance: RELEASE-NAME}
+
+  - it: spreads replicas across zones and nodes, as a preference
+    template: templates/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.topologySpreadConstraints
+          value:
+            - maxSkew: 1
+              topologyKey: topology.kubernetes.io/zone
+              whenUnsatisfiable: ScheduleAnyway
+              labelSelector:
+                matchLabels: {app.kubernetes.io/name: step-ca, app.kubernetes.io/instance: RELEASE-NAME}
+            - maxSkew: 1
+              topologyKey: kubernetes.io/hostname
+              whenUnsatisfiable: ScheduleAnyway
+              labelSelector:
+                matchLabels: {app.kubernetes.io/name: step-ca, app.kubernetes.io/instance: RELEASE-NAME}
+
+  - it: keeps a spread constraint's own label selector
+    template: templates/deployment.yaml
+    set:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector: {matchLabels: {app: custom}}
+    asserts:
+      - equal:
+          path: spec.template.spec.topologySpreadConstraints
+          value:
+            - maxSkew: 1
+              topologyKey: kubernetes.io/hostname
+              whenUnsatisfiable: DoNotSchedule
+              labelSelector: {matchLabels: {app: custom}}
+
+  - it: drops the spread when given an empty list
+    template: templates/deployment.yaml
+    set: {topologySpreadConstraints: []}
+    asserts:
+      - notExists: {path: spec.template.spec.topologySpreadConstraints}
+
+  - it: refuses zero replicas
+    template: templates/deployment.yaml
+    set: {replicaCount: 0}
+    asserts:
+      - failedTemplate: {}

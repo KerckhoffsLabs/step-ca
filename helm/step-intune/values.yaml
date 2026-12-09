@@ -124,3 +124,14 @@ podAnnotations: {}
 nodeSelector: {}
 tolerations: []
 affinity: {}
+
+# Spreads the replicas across zones, then nodes, when the scheduler can (ScheduleAnyway: a cluster
+# with one zone or one node still runs them all). The chart adds a labelSelector for its own pods to
+# a constraint that has none. [] removes the spread.
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: ScheduleAnyway
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: ScheduleAnyway

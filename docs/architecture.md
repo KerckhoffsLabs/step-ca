@@ -96,8 +96,10 @@ Not covered (yet):
 - **Creating the network.** `terraform/eks` creates the cluster and the load balancer controller,
   and `terraform/step-ca` the CA's keys, IAM role, secrets and database, but both go into a VPC
   and subnets you provide ([production-aws.md](production-aws.md#prerequisites)).
-- **High availability.** The chart accepts `replicaCount` greater than 1 and step-ca keeps its state
-  in PostgreSQL, but only one replica has been tested.
+- **High availability.** The chart is ready for several replicas: a PodDisruptionBudget when
+  `replicaCount` is greater than 1, and replicas spread across zones and nodes. Keep one replica
+  for now: each replica loads provisioners and admins from the database only when it starts, so a
+  change made through one replica isn't seen by the others until they restart.
 - **SSH certificates.**
 - **Revocation of the intermediate.** Nothing publishes a CRL signed by the root, so the
   intermediate certificate carries no CRL address and can't be revoked in a way clients see.

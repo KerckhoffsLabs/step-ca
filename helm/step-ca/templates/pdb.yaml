@@ -1,0 +1,15 @@
+{{- if gt (int .Values.replicaCount) 1 }}
+# Keeps a step-ca running during node drains (node group upgrades, scale-in), so issuance, SCEP and
+# the CRL go on. With one replica a budget could only block drains, hence none.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "step-ca.fullname" . }}
+  labels:
+    {{- include "step-ca.labels" . | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "step-ca.selectorLabels" . | nindent 6 }}
+{{- end }}
