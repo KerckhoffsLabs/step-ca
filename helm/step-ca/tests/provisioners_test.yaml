@@ -17,8 +17,8 @@ tests:
           includeRoot: true
           minimumPublicKeyLength: 2048
           encryptionAlgorithmIdentifier: 2
-          decrypterKeyURI: softkms:path=/etc/step-ca/scep/ra.key
-          decrypterCertificate: RACERTDUMMY
+          decrypterKey: softkms:path=/etc/step-ca/scep/ra.key
+          decrypterCertificate: UkFDRVJURFVNTVk=
           claims: {defaultTLSCertDuration: 8760h, maxTLSCertDuration: 8760h}
           options:
             x509: {template: '{"subject": {{ toJson .Subject }}}'}
@@ -29,7 +29,7 @@ tests:
       - matchRegex: {path: 'data["ca.json"]', pattern: '"name": "ops"'}
       - matchRegex: {path: 'data["ca.json"]', pattern: '"name": "intune"'}
       - matchRegex: {path: 'data["ca.json"]', pattern: '"encryptionAlgorithmIdentifier": 2'}
-      - matchRegex: {path: 'data["ca.json"]', pattern: '"decrypterKeyURI": "softkms:path=/etc/step-ca/scep/ra.key"'}
+      - matchRegex: {path: 'data["ca.json"]', pattern: '"decrypterKey": "softkms:path=/etc/step-ca/scep/ra.key"'}
       - matchRegex: {path: 'data["ca.json"]', pattern: '"kind": "SCEPCHALLENGE"'}
       - matchRegex: {path: 'data["ca.json"]', pattern: '"kind": "NOTIFYING"'}
       - matchRegex: {path: 'data["ca.json"]', pattern: '"template": "\{\\"subject\\": \{\{ toJson .Subject \}\}\}"'}

@@ -64,6 +64,21 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- if and (eq .type "SCEP") .challenge }}
 {{- fail (printf "provisioner %s: a static SCEP challenge is a secret, and ca.json is a ConfigMap; validate enrollments with a SCEPCHALLENGE webhook (docs/intune.md)" .name) }}
 {{- end }}
+{{- if eq .type "SCEP" }}
+{{- $scep := . }}
+{{- range $field := list "decrypterKeyPEM" "decrypterKeyPassword" }}
+{{- if hasKey $scep $field }}
+{{- fail (printf "provisioner %s: %s is a secret, and ca.json is a ConfigMap; mount the RA key with scep.raKey and set decrypterKey to its softkms:path= (docs/intune.md)" $scep.name $field) }}
+{{- end }}
+{{- end }}
+{{- $kinds := list }}
+{{- range ((.options | default dict).webhooks | default list) }}
+{{- $kinds = append $kinds .kind }}
+{{- end }}
+{{- if not (has "SCEPCHALLENGE" $kinds) }}
+{{- fail (printf "provisioner %s: a SCEP provisioner needs a SCEPCHALLENGE webhook; without one and without a static challenge, step-ca accepts an empty challenge from anyone (docs/intune.md)" .name) }}
+{{- end }}
+{{- end }}
 {{- $p := . }}
 {{- range ((.options | default dict).webhooks | default list) }}
 {{- $wh := . }}

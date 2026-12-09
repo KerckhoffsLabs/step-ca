@@ -45,3 +45,21 @@ tests:
       provisioners: [{type: JWK, name: ops, key: {kid: k}, encryptedKey: e}, {type: SCEP, name: intune, options: {webhooks: [{name: intune-challenge, url: https://b/validate, kind: SCEPCHALLENGE, certType: X509}, {name: intune-notify, url: https://b/notify, kind: NOTIFYING, certType: X509}]}}]
     asserts:
       - isKind: {of: ConfigMap}
+
+  - it: refuses a SCEP provisioner without a challenge webhook
+    set:
+      provisioners: [{type: JWK, name: ops, key: {kid: k}, encryptedKey: e}, {type: SCEP, name: intune, options: {webhooks: [{name: n, url: https://b/notify, kind: NOTIFYING, certType: X509}]}}]
+    asserts:
+      - failedTemplate: {errorPattern: 'provisioner intune: a SCEP provisioner needs a SCEPCHALLENGE webhook'}
+
+  - it: refuses the RA private key in ca.json
+    set:
+      provisioners: [{type: JWK, name: ops, key: {kid: k}, encryptedKey: e}, {type: SCEP, name: intune, decrypterKeyPEM: UkFLRVk=, options: {webhooks: [{name: intune-challenge, url: https://b/validate, kind: SCEPCHALLENGE, certType: X509}]}}]
+    asserts:
+      - failedTemplate: {errorPattern: 'provisioner intune: decrypterKeyPEM is a secret'}
+
+  - it: refuses the RA key's password in ca.json
+    set:
+      provisioners: [{type: JWK, name: ops, key: {kid: k}, encryptedKey: e}, {type: SCEP, name: intune, decrypterKeyPassword: p, options: {webhooks: [{name: intune-challenge, url: https://b/validate, kind: SCEPCHALLENGE, certType: X509}]}}]
+    asserts:
+      - failedTemplate: {errorPattern: 'provisioner intune: decrypterKeyPassword is a secret'}
