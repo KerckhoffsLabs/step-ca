@@ -75,11 +75,18 @@ markdownlint-cli2 "docs/*.md" README.md SECURITY.md CONTRIBUTING.md
 for image in step-ca step-intune intune-mock; do
   docker build --check images/$image && docker build images/$image
 done
+
+# Terraform (.github/workflows/ci-terraform.yml), against mocked providers: no credentials, no state
+for module in eks step-ca entra; do
+  (cd terraform/$module && terraform fmt -check -recursive -diff \
+    && terraform init -backend=false -input=false -lockfile=readonly \
+    && terraform validate && terraform test)
+done
 ```
 
 Add or update the unit tests in `helm/<chart>/tests/` with every chart change.
 
-Every pull request runs the three CI workflows in full; their jobs and `CodeQL` must pass before
+Every pull request runs the four CI workflows in full; their jobs and `CodeQL` must pass before
 it merges.
 
 A change to a guide should have been run, at least on the local setup

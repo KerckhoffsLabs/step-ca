@@ -26,10 +26,11 @@ step-ca image), plus `jq` and `openssl` from your system's package manager. The 
 mise install
 ```
 
-Work in an empty directory outside the repository, so nothing ends up in Git:
+Work in an empty directory outside the repository, so nothing ends up in Git: `$PKI`, set with
+the other variables below (`~/step-ca-pki` in production, `~/step-ca-local` locally).
 
 ```bash
-mkdir -p ~/step-ca-pki && cd ~/step-ca-pki
+mkdir -p $PKI && cd $PKI
 ```
 
 Point the AWS CLI and `step` at the right KMS.
@@ -43,7 +44,7 @@ export AWS_PROFILE=pki-admin          # or any other way you authenticate the AW
 ```
 
 **Local development** (Floci; see [local-development.md](local-development.md)), with the file that
-guide creates, in `~/step-ca-local` instead of `~/step-ca-pki`:
+guide creates, which sets `PKI` to `~/step-ca-local`:
 
 ```bash
 . ~/step-ca-local/floci.env
@@ -229,11 +230,11 @@ pass to Helm. Further provisioners go into the same file.
 ## 6. Hand the outputs to Helm
 
 ```bash
-helm install step-ca helm/step-ca -f <your values file> \
-  --set-file certificates.root=root_ca.crt \
-  --set-file certificates.intermediate=intermediate_ca.crt \
+helm install step-ca $REPO/helm/step-ca -f <your values file> \
+  --set-file certificates.root=$PKI/root_ca.crt \
+  --set-file certificates.intermediate=$PKI/intermediate_ca.crt \
   --set kms.intermediateKey="$INT_KEY_URI" \
-  -f provisioners.json
+  -f $PKI/provisioners.json
 ```
 
 The environment guides show the full command:
@@ -273,7 +274,7 @@ step certificate inspect intermediate_ca.crt --short   # shows "to:" (expiry)
    production: `-n $NAMESPACE`). The pod restarts by itself because the certificate changed:
 
    ```bash
-   helm upgrade step-ca helm/step-ca --reset-then-reuse-values \
+   helm upgrade step-ca $REPO/helm/step-ca --reset-then-reuse-values \
      --set-file certificates.intermediate=intermediate_ca.crt
    ```
 

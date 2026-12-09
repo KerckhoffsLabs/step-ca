@@ -6,7 +6,7 @@ In scope:
 
 - the Helm charts (`helm/step-ca`, `helm/step-intune`), when they render something less safe than
   the documentation says, for example:
-  - step-ca's admin API, `/provisioners` or anything other than `/scep/...` and `/crl` reachable
+  - step-ca's admin API (remote administration is off), `/provisioners` or anything other than `/scep/...` and `/crl` reachable
     through the SCEP Service, or, through the PKI load balancer, anything other than `/scep/...`
     over HTTPS and `/crl` over HTTP;
   - the SCEP RA key, the database password or the bridge's secrets mounted, exposed or readable
@@ -19,7 +19,7 @@ In scope:
   source than the pinned release or commit, or a published image that contains more than the
   documented binaries;
 - the guides in `docs/`, when following them as written leaves the CA open to misuse, for example
-  a private key, provisioner password or webhook secret left readable, a KMS key policy broader than
+  a private key, provisioner password or client secret left readable, a KMS key policy broader than
   documented, a provisioner that issues certificates without the authentication the guide
   describes, or a provisioner that can issue names it should not;
 - the workflows that build, test and release the images and charts, including token permissions
@@ -34,11 +34,11 @@ Out of scope:
 - the local development setup (`docs/dev/`, the charts' `env/local/` values, `images/intune-mock`),
   which uses fake credentials and a mock that accepts any challenge by design and is never
   published, unless it compromises CI;
-- findings that require an already-compromised cluster, AWS account, CA admin credentials or KMS
+- findings that require an already-compromised cluster, AWS account, a provisioner's password or KMS
   access;
 - deployments that go against the documentation, such as exposing step-ca's main Service to the
-  internet, keeping the bootstrap `admin` provisioner with a weak password, or turning off the
-  bridge's `clientAuth` and webhook secrets on an untrusted network.
+  internet, giving the first JWK provisioner (`ops`) a weak password, or running the bridge
+  without `clientAuth`.
 
 ## Reporting a vulnerability
 
@@ -58,7 +58,7 @@ Please include:
   without AWS or a Microsoft tenant);
 - the impact you foresee.
 
-Never include real secrets in a report: no private keys, provisioner or database passwords, webhook
+Never include real secrets in a report: no private keys, provisioner or database passwords, client
 secrets, tokens, SCEP challenges, AWS account, tenant or device identifiers. Use placeholders or a
 test environment.
 

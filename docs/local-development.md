@@ -121,7 +121,7 @@ kubectl get nodes
 
 This is the production cluster's code (production-aws.md, "The EKS cluster"), with
 `terraform/eks/env/local/terraform.tfvars`: one node, a public API endpoint, and the `admin` user as the cluster's
-administrator. The cluster takes under a minute. `kubectl` signs in with `aws eks get-token`, so it
+administrator. `kubectl` signs in with `aws eks get-token`, so it
 needs `floci.env` sourced, like everything else in this guide.
 
 Create the namespace and make it the default, so the commands below need no `-n`:
@@ -186,7 +186,7 @@ docker build -t $REGISTRY/step-ca:dev images/step-ca
 docker push $REGISTRY/step-ca:dev
 ```
 
-The build compiles step-ca from source and takes a few minutes the first time. The cluster pulls the
+The build compiles step-ca from source. The cluster pulls the
 image under its AWS name, `000000000000.dkr.ecr.us-east-1.amazonaws.com/step-ca:dev`, which Floci
 serves from its registry; `helm/step-ca/env/local/values.yaml` uses that name.
 
@@ -437,7 +437,8 @@ kubectl rollout status deployment/intune-mock
 
 From `~/step-ca-local`, add both to the provisioners file, as in
 [intune.md](intune.md#3-scep-provisioner-and-webhooks) steps 3 and 5. The certificate template is
-step-ca's default one plus the CRL's address: the same as the CRL's own, `idpURL`.
+step-ca's default one, for client authentication only, plus the CRL's address: the same as the
+CRL's own, `idpURL`.
 
 ```bash
 cd ~/step-ca-local
@@ -450,7 +451,7 @@ cat > scep.tpl <<EOF
 {{- else }}
   "keyUsage": ["digitalSignature"],
 {{- end }}
-  "extKeyUsage": ["serverAuth", "clientAuth"],
+  "extKeyUsage": ["clientAuth"],
   "crlDistributionPoints": ["http://pki.kerckhoffslabs.local/crl"]
 }
 EOF
@@ -634,7 +635,8 @@ To revoke by hand instead, without Intune: `step ca revoke --reason "test" $SERI
 `ops` provisioner.
 
 To clean up this part: `helm uninstall step-intune`, `kubectl delete -f docs/dev/intune-mock.yaml`,
-delete the three Secrets, remove the two provisioners (`intune` and `intune-revoke`) from
+delete the four Secrets (`step-intune-tls`, `intune-mock-tls`, `step-intune-secrets`,
+`step-intune-revoke`), remove the two provisioners (`intune` and `intune-revoke`) from
 `$PKI/provisioners.json`, and upgrade step-ca.
 
 ## Connect to the database
