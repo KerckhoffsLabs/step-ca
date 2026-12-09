@@ -1,0 +1,41 @@
+suite: the CA's own names are reserved
+templates:
+  - templates/configmap-config.yaml
+values:
+  - values/minimal.yaml
+tests:
+  - it: denies every ca.dnsNames entry
+    asserts:
+      - matchRegex: {path: 'data["ca.json"]', pattern: '"policy": \{\s*"x509": \{\s*"deny": \{\s*"dns": \[\s*"ca.example.test"\s*\]'}
+
+  - it: puts IP entries under deny.ip
+    set:
+      ca.dnsNames: [ca.example.test, 10.0.0.5, "fd00::5"]
+    asserts:
+      - matchRegex: {path: 'data["ca.json"]', pattern: '"dns": \[\s*"ca.example.test"\s*\]'}
+      - matchRegex: {path: 'data["ca.json"]', pattern: '"ip": \[\s*"10.0.0.5",\s*"fd00::5"\s*\]'}
+
+  - it: keeps the user's policy and adds the names
+    set:
+      policy:
+        x509:
+          deny: {dns: [other.example.test]}
+          allowWildcardNames: false
+        ssh:
+          user: {allow: {email: ["@example.test"]}}
+    asserts:
+      - matchRegex: {path: 'data["ca.json"]', pattern: '"dns": \[\s*"other.example.test",\s*"ca.example.test"\s*\]'}
+      - matchRegex: {path: 'data["ca.json"]', pattern: '"allowWildcardNames": false'}
+      - matchRegex: {path: 'data["ca.json"]', pattern: '"email": \[\s*"@example.test"\s*\]'}
+
+  - it: can't remove the names
+    set:
+      policy: {x509: {deny: {dns: []}}}
+    asserts:
+      - matchRegex: {path: 'data["ca.json"]', pattern: '"dns": \[\s*"ca.example.test"\s*\]'}
+
+  - it: doesn't repeat a name the user already denies
+    set:
+      policy: {x509: {deny: {dns: [ca.example.test]}}}
+    asserts:
+      - matchRegex: {path: 'data["ca.json"]', pattern: '"dns": \[\s*"ca.example.test"\s*\]'}

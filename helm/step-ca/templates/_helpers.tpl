@@ -76,6 +76,34 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end }}
 {{- end }}
 
+{{/*
+The CA-wide policy: the policy value, plus a deny of every ca.dnsNames entry (names under dns, IP
+addresses under ip), added to the user's own deny lists so no value can remove them. Without it, a
+provisioner that lets the requester choose names could issue a certificate that passes for step-ca
+(docs/architecture.md).
+*/}}
+{{- define "step-ca.policy" -}}
+{{- $policy := deepCopy (.Values.policy | default dict) -}}
+{{- $x509 := (hasKey $policy "x509") | ternary (index $policy "x509") dict | default dict -}}
+{{- $deny := (hasKey $x509 "deny") | ternary (index $x509 "deny") dict | default dict -}}
+{{- $dns := list -}}
+{{- $ips := list -}}
+{{- range .Values.ca.dnsNames -}}
+{{- if or (regexMatch "^[0-9.]+$" .) (contains ":" .) -}}
+{{- $ips = append $ips . -}}
+{{- else -}}
+{{- $dns = append $dns . -}}
+{{- end -}}
+{{- end -}}
+{{- $_ := set $deny "dns" (concat ($deny.dns | default list) $dns | uniq) -}}
+{{- if $ips -}}
+{{- $_ := set $deny "ip" (concat ($deny.ip | default list) $ips | uniq) -}}
+{{- end -}}
+{{- $_ := set $x509 "deny" $deny -}}
+{{- $_ := set $policy "x509" $x509 -}}
+{{- toYaml $policy -}}
+{{- end }}
+
 {{- define "step-ca.caJson" -}}
 {{- $config := dict
   "root" "/etc/step-ca/certs/root_ca.crt"
@@ -86,7 +114,7 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
   "logger" (dict "format" .Values.ca.logFormat)
   "kms" (dict "type" "awskms" "uri" (printf "awskms:region=%s" .Values.kms.region))
   "db" (dict "type" "postgresql" "dataSource" (include "step-ca.dataSource" .) "database" .Values.db.database)
-  "authority" (dict "provisioners" .Values.provisioners)
+  "authority" (dict "provisioners" .Values.provisioners "policy" (include "step-ca.policy" . | fromYaml))
 -}}
 {{- if .Values.scep.enabled }}
 {{- $_ := set $config "insecureAddress" ":9080" }}

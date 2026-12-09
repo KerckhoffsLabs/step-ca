@@ -71,6 +71,12 @@ db:
 #     encryptedKey: "..."   # private key, encrypted with the provisioner's password
 provisioners: []
 
+# Optional. A CA-wide name policy, as ca.json's authority.policy (x509 and ssh allow/deny lists). The
+# chart always adds every ca.dnsNames entry to x509.deny, so no provisioner can issue a certificate
+# for the CA's own names; nothing here can remove them. An allow list would also restrict devices'
+# and other clients' certificates.
+policy: {}
+
 serviceAccount:
   create: true
   name: ""
