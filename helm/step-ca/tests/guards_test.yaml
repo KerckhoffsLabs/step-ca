@@ -1,0 +1,83 @@
+suite: provisioner checks match how step-ca reads ca.json
+# step-ca lower-cases a provisioner's type, Go's JSON decoder matches field names regardless of
+# case, and step-ca silently drops a SCEP webhook whose certType isn't X509, ALL or empty. The
+# chart's checks must not be weaker than what step-ca reads.
+templates:
+  - templates/configmap-config.yaml
+values:
+  - values/minimal.yaml
+set:
+  scep.enabled: true
+tests:
+  - it: accepts a complete SCEP provisioner
+    set:
+      provisioners: [{type: JWK, name: ops, key: {kid: k}, encryptedKey: e}, {type: SCEP, name: intune, decrypterKey: "softkms:path=/etc/step-ca/scep/ra.key", options: {webhooks: [{name: c, url: https://b/validate, kind: SCEPCHALLENGE, certType: X509}, {name: n, url: https://b/notify, kind: NOTIFYING}]}}]
+    asserts:
+      - isKind: {of: ConfigMap}
+
+  - it: accepts certType ALL
+    set:
+      provisioners: [{type: JWK, name: ops, key: {kid: k}, encryptedKey: e}, {type: SCEP, name: intune, options: {webhooks: [{name: c, url: https://b/validate, kind: SCEPCHALLENGE, certType: ALL}]}}]
+    asserts:
+      - isKind: {of: ConfigMap}
+
+  - it: checks a lower-case scep type like SCEP
+    set:
+      provisioners: [{type: JWK, name: ops, key: {kid: k}, encryptedKey: e}, {type: scep, name: intune, challenge: s3cret, options: {webhooks: [{name: c, url: https://b/validate, kind: SCEPCHALLENGE, certType: X509}]}}]
+    asserts:
+      - failedTemplate: {errorPattern: 'provisioner intune: a static SCEP challenge is a secret'}
+
+  - it: requires the challenge webhook on a lower-case scep type
+    set:
+      provisioners: [{type: JWK, name: ops, key: {kid: k}, encryptedKey: e}, {type: scep, name: intune}]
+    asserts:
+      - failedTemplate: {errorPattern: 'provisioner intune: a SCEP provisioner needs a SCEPCHALLENGE webhook'}
+
+  - it: refuses a static challenge whatever the field's case
+    set:
+      provisioners: [{type: JWK, name: ops, key: {kid: k}, encryptedKey: e}, {type: SCEP, name: intune, Challenge: s3cret, options: {webhooks: [{name: c, url: https://b/validate, kind: SCEPCHALLENGE, certType: X509}]}}]
+    asserts:
+      - failedTemplate: {errorPattern: 'provisioner intune: a static SCEP challenge is a secret'}
+
+  - it: refuses the RA key whatever the field's case
+    set:
+      provisioners: [{type: JWK, name: ops, key: {kid: k}, encryptedKey: e}, {type: SCEP, name: intune, DecrypterKeyPEM: UkFLRVk=, options: {webhooks: [{name: c, url: https://b/validate, kind: SCEPCHALLENGE, certType: X509}]}}]
+    asserts:
+      - failedTemplate: {errorPattern: 'provisioner intune: decrypterKeyPEM is a secret'}
+
+  - it: refuses a webhook secret whatever the field's case
+    set:
+      provisioners: [{type: JWK, name: ops, key: {kid: k}, encryptedKey: e}, {type: SCEP, name: intune, options: {webhooks: [{name: c, url: https://b/validate, kind: SCEPCHALLENGE, certType: X509, Secret: c2VjcmV0}]}}]
+    asserts:
+      - failedTemplate: {errorPattern: 'provisioner intune, webhook c: secret is not read from ca.json'}
+
+  - it: refuses a SCEP webhook certType step-ca would drop
+    set:
+      provisioners: [{type: JWK, name: ops, key: {kid: k}, encryptedKey: e}, {type: SCEP, name: intune, options: {webhooks: [{name: c, url: https://b/validate, kind: SCEPCHALLENGE, certType: x509}]}}]
+    asserts:
+      - failedTemplate: {errorPattern: 'provisioner intune, webhook c: certType x509 makes step-ca ignore this webhook; use X509'}
+
+  - it: refuses a notify webhook certType step-ca would drop
+    set:
+      provisioners: [{type: JWK, name: ops, key: {kid: k}, encryptedKey: e}, {type: SCEP, name: intune, options: {webhooks: [{name: c, url: https://b/validate, kind: SCEPCHALLENGE}, {name: n, url: https://b/notify, kind: NOTIFYING, certType: SSH}]}}]
+    asserts:
+      - failedTemplate: {errorPattern: 'provisioner intune, webhook n: certType SSH makes step-ca ignore this webhook; use X509'}
+
+  - it: refuses a provisioner type step-ca doesn't know
+    set:
+      provisioners: [{type: JWT, name: ops, key: {kid: k}, encryptedKey: e}]
+    asserts:
+      - failedTemplate: {errorPattern: 'provisioner ops: type JWT is not a step-ca provisioner type'}
+
+  - it: refuses a SCEP provisioner without scep.enabled
+    set:
+      scep.enabled: false
+      provisioners: [{type: JWK, name: ops, key: {kid: k}, encryptedKey: e}, {type: SCEP, name: intune, options: {webhooks: [{name: c, url: https://b/validate, kind: SCEPCHALLENGE, certType: X509}]}}]
+    asserts:
+      - failedTemplate: {errorPattern: 'provisioner intune: a SCEP provisioner needs scep.enabled'}
+
+  - it: refuses an RA key path the chart doesn't mount
+    set:
+      provisioners: [{type: JWK, name: ops, key: {kid: k}, encryptedKey: e}, {type: SCEP, name: intune, decrypterKey: "softkms:path=/etc/step-ca/scep/other.key", options: {webhooks: [{name: c, url: https://b/validate, kind: SCEPCHALLENGE, certType: X509}]}}]
+    asserts:
+      - failedTemplate: {errorPattern: 'provisioner intune: decrypterKey softkms:path=/etc/step-ca/scep/other.key isn.t the mounted RA key, softkms:path=/etc/step-ca/scep/ra.key'}

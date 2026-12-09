@@ -171,4 +171,4 @@ tests:
     set: {revoke.enabled: true, revoke.stepca.url: "http://step-ca.pki.svc"}
     template: templates/cronjob-revoke.yaml
     asserts:
-      - failedTemplate: {}
+      - failedTemplate: {errorPattern: "at '/revoke/stepca/url': 'http://step-ca.pki.svc' does not match pattern"}

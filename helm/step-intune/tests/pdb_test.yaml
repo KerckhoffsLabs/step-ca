@@ -13,3 +13,17 @@ tests:
     set: {replicaCount: 2, podDisruptionBudget.minAvailable: "50%"}
     asserts:
       - equal: {path: spec.minAvailable, value: "50%"}
+
+  - it: refuses 100%, which also blocks every drain
+    set: {replicaCount: 2, podDisruptionBudget.minAvailable: "100%"}
+    asserts:
+      - failedTemplate: {errorPattern: 'podDisruptionBudget.minAvailable \(100%\) must be lower'}
+
+  - it: counts only the bridge's pods, not the revocation Job's
+    set: {replicaCount: 2}
+    asserts:
+      - equal:
+          path: spec.selector
+          value:
+            matchLabels: {app.kubernetes.io/name: step-intune, app.kubernetes.io/instance: RELEASE-NAME}
+            matchExpressions: [{key: app.kubernetes.io/component, operator: DoesNotExist}]

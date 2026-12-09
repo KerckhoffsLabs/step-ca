@@ -1,7 +1,9 @@
 {{- if gt (int .Values.replicaCount) 1 }}
 {{- $min := .Values.podDisruptionBudget.minAvailable }}
-{{- if and (kindIs "float64" $min) (ge (int $min) (int .Values.replicaCount)) }}
-{{- fail (printf "podDisruptionBudget.minAvailable (%d) must be lower than replicaCount (%d): otherwise no pod may ever be evicted, and node drains block" (int $min) (int .Values.replicaCount)) }}
+{{- /* A number from a values file is a float64, from --set an int64: compare anything but a
+percentage, and refuse 100%. */ -}}
+{{- if or (and (not (kindIs "string" $min)) (ge (int $min) (int .Values.replicaCount))) (eq (toString $min) "100%") }}
+{{- fail (printf "podDisruptionBudget.minAvailable (%v) must be lower than replicaCount (%d): otherwise no pod may ever be evicted, and node drains block" $min (int .Values.replicaCount)) }}
 {{- end }}
 # Keeps a bridge running during node drains, so enrollments don't fail meanwhile.
 apiVersion: policy/v1
@@ -15,4 +17,9 @@ spec:
   selector:
     matchLabels:
       {{- include "step-intune.selectorLabels" . | nindent 6 }}
+    # The revocation Job's pods share those labels (app.kubernetes.io/component: revoke); a running
+    # one must not count as an available bridge.
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: DoesNotExist
 {{- end }}

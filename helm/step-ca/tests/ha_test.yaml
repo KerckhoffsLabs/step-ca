@@ -67,4 +67,4 @@ tests:
     template: templates/deployment.yaml
     set: {replicaCount: 0}
     asserts:
-      - failedTemplate: {}
+      - failedTemplate: {errorPattern: "at '/replicaCount': minimum: got 0, want 1"}
