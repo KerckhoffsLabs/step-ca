@@ -89,7 +89,8 @@ the ALB routes by path, which a network load balancer can't.
 ## Before you start
 
 - step-ca running as in [production-aws.md](production-aws.md), with **RSA** root and intermediate
-  keys, the shell variables from that guide (`AWS_REGION`, `ACCOUNT_ID`, `NAMESPACE`, `PKI`), and
+  keys, the shell variables from that guide (`REPO`, `TF_ENV`, `AWS_REGION`, `ACCOUNT_ID`, `NAMESPACE`,
+  `PKI`), and
   `INT_KEY_URI` from [pki-setup.md](pki-setup.md#2-create-the-kms-keys).
 - A DNS name for the PKI, e.g. `pki.example.com`, and an **ACM certificate** for it in the
   cluster's region.
@@ -181,9 +182,14 @@ is Secrets Manager, IAM and the read-only, in-memory mount.
 
 `terraform/step-ca` creates the secret, `step-ca/scep-ra-key`, and lets the step-ca role read it,
 and nothing else: set `scep_enabled = true` in
-`terraform/step-ca/env/$TF_ENV/terraform.tfvars` and apply, as in
-[pki-setup.md](pki-setup.md#2-create-the-kms-keys). Terraform never holds the key itself: store it
-with the AWS CLI, then delete the local copy:
+`terraform/step-ca/env/$TF_ENV/terraform.tfvars` and apply. Leave out pki-setup.md's
+`-var root_key_enabled=true`, which would enable the root key again:
+
+```bash
+terraform -chdir=$REPO/terraform/step-ca apply -var-file=env/$TF_ENV/terraform.tfvars
+```
+
+Terraform never holds the key itself: store it with the AWS CLI, then delete the local copy:
 
 ```bash
 aws secretsmanager put-secret-value --secret-id step-ca/scep-ra-key --secret-string file://ra.key
@@ -240,7 +246,7 @@ kubectl -n $NAMESPACE rollout status deployment/step-ca
 kubectl -n $NAMESPACE get ingress step-ca-scep step-ca-crl
 ```
 
-Both Ingresses show the same address, that of the one load balancer, after a minute or two. Point
+Both Ingresses show the same address, that of the one load balancer, once it's created. Point
 `$PKI_HOST` at it in DNS (a CNAME, or a Route 53 alias). The main `step-ca` Service doesn't change:
 keep it internal.
 
@@ -250,8 +256,9 @@ The provisioners are Helm values: this step and the next two add theirs to the p
 (`provisioners.json`, [administration.md](administration.md#the-provisioners-file)), and step 7
 applies them.
 
-Write the certificate template: step-ca's default one, plus the CRL's address, so that whoever
-checks a device's certificate knows where to look for its revocation:
+Write the certificate template: step-ca's default one, for client authentication only (a device
+proves who it is; it serves nothing), plus the CRL's address, so that whoever checks a device's
+certificate knows where to look for its revocation:
 
 ```bash
 cat > scep.tpl <<EOF
@@ -263,7 +270,7 @@ cat > scep.tpl <<EOF
 {{- else }}
   "keyUsage": ["digitalSignature"],
 {{- end }}
-  "extKeyUsage": ["serverAuth", "clientAuth"],
+  "extKeyUsage": ["clientAuth"],
   "crlDistributionPoints": ["$CRL_URL"]
 }
 EOF
@@ -303,8 +310,10 @@ jq --rawfile tpl scep.tpl \
 - The **notify webhook** (`NOTIFYING`) reports each issuance, or failure, back to Intune.
 - Neither webhook has a secret. step-ca doesn't read one from `ca.json` and signs its calls with an
   empty key; the bridge recognizes step-ca by its client certificate instead (step 6).
-- `options.x509.template`: certificates carry the CRL's address. Without `crl.enabled`, leave it
-  out. A change applies to certificates issued from then on.
+- `options.x509.template`: certificates are for client authentication only, and carry the CRL's
+  address. step-ca's default would also make them TLS server certificates, for whatever names
+  Intune approves. Without `crl.enabled`, drop the `crlDistributionPoints` line. A change applies
+  to certificates issued from then on.
 - `claims`: device certificates last `$DEVICE_CERT_DAYS` days. step-ca reads durations in hours at
   most (`8760h`, not `365d`), hence `* 24`. Intune doesn't send the SCEP profile's validity period
   to a third-party CA: without these claims step-ca gives its default, 24 hours, whatever the
@@ -316,17 +325,25 @@ jq --rawfile tpl scep.tpl \
   SCEP profile.
 - `encryptionAlgorithmIdentifier: 2`: AES-256-CBC. Windows rejects the default (DES).
 
-The bridge's Secret holds only the Entra client secret. `read -rs` keeps it out of your shell
-history. With `terraform/entra`, create the client secret straight into `CLIENT_SECRET` instead
-(`--append` keeps the app's other secrets):
+The bridge's Secret holds only the Entra client secret. Put it in `CLIENT_SECRET` one of two
+ways. With `terraform/entra`, create it straight into the variable (`--append` keeps the app's
+other secrets):
 
 ```bash
 CLIENT_SECRET=$(az ad app credential reset --append --display-name step-intune --years 1 \
   --id "$(terraform -chdir=$REPO/terraform/entra output -raw client_id)" --query password -o tsv)
 ```
 
+Or, for a secret you already have, type it (`read -rs` keeps it off the screen and out of your
+shell history):
+
 ```bash
-read -rs CLIENT_SECRET     # the Entra app's client secret, unless created above
+read -rs CLIENT_SECRET
+```
+
+Then create the Secret:
+
+```bash
 kubectl -n $NAMESPACE create secret generic step-intune-secrets \
   --from-file=INTUNE_CLIENT_SECRET=<(printf %s "$CLIENT_SECRET")
 unset CLIENT_SECRET
@@ -378,7 +395,9 @@ certificate are created in step 7, once step-ca serves the provisioner.
 
 The revocation CronJob signs its revoke requests with a JWK provisioner of its own. Its certificate
 template always fails, so it can't issue a certificate: whoever gets its key and password can
-revoke the CA's certificates, never get one.
+revoke the CA's certificates, never get one. Revoking isn't special to it: step-ca lets any JWK
+provisioner revoke any serial number, so `ops` and `step-issuer` can too, and their passwords
+deserve the same care.
 
 ```bash
 openssl rand -hex 32 | tr -d '\n' > revoke.pass
@@ -623,8 +642,8 @@ need a CRL signed by the root key, which this setup doesn't publish.
 | What | When | How |
 | --- | --- | --- |
 | RA key and certificate | Before `ra.crt` expires (1 year) | Repeat step 1, which stores the new key with `put-secret-value`. Then put the new certificate in the provisioner (`jq --arg crt "$(openssl base64 -A -in ra.crt)" '(.provisioners[] \| select(.name == "intune") \| .decrypterCertificate) = $crt' provisioners.json > provisioners.new && mv provisioners.new provisioners.json`) and upgrade step-ca as in step 7: its pods restart, mounting the new key with the new certificate. Devices get the new RA certificate from GetCACert. |
-| Bridge certificate | cert-manager renews it every 60 days | Nothing: the bridge reloads it within a minute or two (step 7). |
-| Entra client secret | Before it expires in Entra | Create a new one in Entra, update `step-intune-secrets`, restart the bridge. The revocation CronJob reads it at each run. Delete the old secret in Entra only once both work with the new one (bridge: an enrollment, or `intune notified` in its logs; CronJob: a run without `invalid_client`): a new secret can take a few minutes to be accepted everywhere, and is refused with `invalid_client` meanwhile. |
+| Bridge certificate | cert-manager renews it every 60 days | Nothing: the bridge checks its certificate files every minute and reloads the new pair (step 7). |
+| Entra client secret | Before it expires in Entra | Create a new one in Entra and replace it in `step-intune-secrets`: step 3's `kubectl create secret` command with `--dry-run=client -o yaml \| kubectl replace -f -` appended. Restart the bridge (`kubectl -n $NAMESPACE rollout restart deployment/step-intune`). The revocation CronJob reads it at each run. Delete the old secret in Entra only once both work with the new one (bridge: an enrollment, or `intune notified` in its logs; CronJob: a run without `invalid_client`): a new secret isn't accepted everywhere at once, and is refused with `invalid_client` until it is. |
 | Revocation provisioner's key | If exposed | Remove `intune-revoke` from `provisioners.json`, delete `step-intune-revoke`, repeat step 5, and upgrade step-ca. The next run uses the new key. |
 
 Restarts are needed because step-ca and the bridge read these files and variables when they start;

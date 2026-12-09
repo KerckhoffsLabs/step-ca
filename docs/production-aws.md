@@ -310,8 +310,8 @@ aws cloudtrail lookup-events --lookup-attributes AttributeKey=EventName,Attribut
   | jq -r '[.userIdentity.arn, .requestParameters.keyId, .errorCode // "ok"] | @tsv'
 ```
 
-You should see `assumed-role/step-ca/...`, the intermediate key, and `ok`. CloudTrail can take a few
-minutes to show events. Check that the CA's own names are refused
+You should see `assumed-role/step-ca/...`, the intermediate key, and `ok`. If it shows nothing yet, CloudTrail
+hasn't delivered the events: run it again. Check that the CA's own names are refused
 ([administration.md](administration.md#reserve-the-cas-names)), then add the provisioners your
 clients need (the same page).
 
