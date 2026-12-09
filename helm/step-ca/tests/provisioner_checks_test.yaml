@@ -63,3 +63,9 @@ tests:
       provisioners: [{type: JWK, name: ops, key: {kid: k}, encryptedKey: e}, {type: SCEP, name: intune, decrypterKeyPassword: p, options: {webhooks: [{name: intune-challenge, url: https://b/validate, kind: SCEPCHALLENGE, certType: X509}]}}]
     asserts:
       - failedTemplate: {errorPattern: 'provisioner intune: decrypterKeyPassword is a secret'}
+
+  - it: refuses decrypterKeyURI, which ca.json doesn't read
+    set:
+      provisioners: [{type: JWK, name: ops, key: {kid: k}, encryptedKey: e}, {type: SCEP, name: intune, decrypterKeyURI: "softkms:path=/etc/step-ca/scep/ra.key", options: {webhooks: [{name: intune-challenge, url: https://b/validate, kind: SCEPCHALLENGE, certType: X509}]}}]
+    asserts:
+      - failedTemplate: {errorPattern: 'provisioner intune: decrypterKeyURI isn.t read from ca.json; the key is decrypterKey'}

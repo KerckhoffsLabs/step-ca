@@ -54,6 +54,9 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- if and .Values.bootstrapAdmin .Values.bootstrapAdmin.provisioner }}
 {{- fail "bootstrapAdmin was replaced by provisioners: remote administration is off and provisioners come from the values (docs/administration.md#migrate-from-remote-administration)" }}
 {{- end }}
+{{- if not .Values.provisioners }}
+{{- fail "provisioners is empty: step-ca needs at least one (docs/pki-setup.md#5-create-the-first-provisioner)" }}
+{{- end }}
 {{- /* Settings step-ca ignores in ca.json, or that would put a secret in this ConfigMap. */ -}}
 {{- $names := list }}
 {{- range .Values.provisioners }}
@@ -66,6 +69,9 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end }}
 {{- if eq .type "SCEP" }}
 {{- $scep := . }}
+{{- if hasKey $scep "decrypterKeyURI" }}
+{{- fail (printf "provisioner %s: decrypterKeyURI isn't read from ca.json; the key is decrypterKey (docs/intune.md)" $scep.name) }}
+{{- end }}
 {{- range $field := list "decrypterKeyPEM" "decrypterKeyPassword" }}
 {{- if hasKey $scep $field }}
 {{- fail (printf "provisioner %s: %s is a secret, and ca.json is a ConfigMap; mount the RA key with scep.raKey and set decrypterKey to its softkms:path= (docs/intune.md)" $scep.name $field) }}

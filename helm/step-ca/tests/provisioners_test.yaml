@@ -44,6 +44,13 @@ tests:
     asserts:
       - failedTemplate: {errorPattern: 'bootstrapAdmin was replaced by provisioners'}
 
+  - it: points an old values file, with bootstrapAdmin and no provisioners, at the migration
+    set:
+      provisioners: []
+      bootstrapAdmin.provisioner: {type: JWK, name: admin}
+    asserts:
+      - failedTemplate: {errorPattern: 'bootstrapAdmin was replaced by provisioners'}
+
   - it: ignores an empty bootstrapAdmin, the old default
     set:
       bootstrapAdmin: {provisioner: {}}

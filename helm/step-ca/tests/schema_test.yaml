@@ -24,7 +24,7 @@ tests:
     asserts: [{failedTemplate: {errorPattern: 'passwordSecret'}}]
   - it: requires at least one provisioner
     set: {provisioners: []}
-    asserts: [{failedTemplate: {errorPattern: 'provisioners'}}]
+    asserts: [{failedTemplate: {errorPattern: 'provisioners is empty: step-ca needs at least one'}}]
   - it: requires a provisioner type and name
     set: {provisioners: [{name: x}]}
     asserts: [{failedTemplate: {errorPattern: 'type'}}]
