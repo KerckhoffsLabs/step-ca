@@ -13,6 +13,14 @@
 # imagePullSecrets:
 #   - name: ghcr-pull
 
+# Two replicas, spread across zones (docs/architecture.md). Install with --set replicaCount=1 first:
+# on an empty database, two replicas starting together race to create the tables
+# (docs/production-aws.md, step 6).
+replicaCount: 2
+
+# The provisioners are in their own values file, provisioners.json, passed with -f
+# (docs/pki-setup.md, step 5, and docs/administration.md).
+
 ca:
   # Every name clients use to reach the CA. Add the public name if you make it internet-facing.
   dnsNames:

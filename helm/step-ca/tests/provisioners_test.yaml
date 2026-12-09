@@ -1,0 +1,58 @@
+suite: provisioners from the values
+templates:
+  - templates/configmap-config.yaml
+values:
+  - values/minimal.yaml
+tests:
+  - it: renders the provisioners verbatim
+    set:
+      provisioners:
+        - type: JWK
+          name: ops
+          key: {kty: EC, crv: P-256, kid: dummykid, x: dummyx, y: dummyy, use: sig, alg: ES256}
+          encryptedKey: dummy.jwe.encrypted.key.value
+        # As `step ca provisioner list` prints it.
+        - type: SCEP
+          name: intune
+          includeRoot: true
+          minimumPublicKeyLength: 2048
+          encryptionAlgorithmIdentifier: 2
+          decrypterKey: softkms:path=/etc/step-ca/scep/ra.key
+          decrypterCertificate: UkFDRVJURFVNTVk=
+          claims: {defaultTLSCertDuration: 8760h, maxTLSCertDuration: 8760h}
+          options:
+            x509: {template: '{"subject": {{ toJson .Subject }}}'}
+            webhooks:
+              - {name: intune-challenge, url: https://step-intune.pki.svc/validate, kind: SCEPCHALLENGE, certType: X509}
+              - {name: intune-notify, url: https://step-intune.pki.svc/notify, kind: NOTIFYING, certType: X509}
+    asserts:
+      - matchRegex: {path: 'data["ca.json"]', pattern: '"name": "ops"'}
+      - matchRegex: {path: 'data["ca.json"]', pattern: '"name": "intune"'}
+      - matchRegex: {path: 'data["ca.json"]', pattern: '"encryptionAlgorithmIdentifier": 2'}
+      - matchRegex: {path: 'data["ca.json"]', pattern: '"decrypterKey": "softkms:path=/etc/step-ca/scep/ra.key"'}
+      - matchRegex: {path: 'data["ca.json"]', pattern: '"kind": "SCEPCHALLENGE"'}
+      - matchRegex: {path: 'data["ca.json"]', pattern: '"kind": "NOTIFYING"'}
+      - matchRegex: {path: 'data["ca.json"]', pattern: '"template": "\{\\"subject\\": \{\{ toJson .Subject \}\}\}"'}
+
+  - it: turns remote administration off
+    asserts:
+      - notMatchRegex: {path: 'data["ca.json"]', pattern: 'enableAdmin'}
+
+  - it: refuses a leftover bootstrapAdmin
+    set:
+      bootstrapAdmin.provisioner: {type: JWK, name: admin}
+    asserts:
+      - failedTemplate: {errorPattern: 'bootstrapAdmin was replaced by provisioners'}
+
+  - it: points an old values file, with bootstrapAdmin and no provisioners, at the migration
+    set:
+      provisioners: []
+      bootstrapAdmin.provisioner: {type: JWK, name: admin}
+    asserts:
+      - failedTemplate: {errorPattern: 'bootstrapAdmin was replaced by provisioners'}
+
+  - it: ignores an empty bootstrapAdmin, the old default
+    set:
+      bootstrapAdmin: {provisioner: {}}
+    asserts:
+      - isKind: {of: ConfigMap}

@@ -208,17 +208,20 @@ namespace exists. The differences:
   ```
 
 Skip step 5: the image is in Floci's ECR. Then, instead of steps 6 and 7, install step-ca from the
-repository root with the local values, which are the production values with local names:
+repository root with the local values, which are the production values with local names, and the
+provisioners file from pki-setup.md step 5. As in production, install with one replica, so that two
+replicas don't race to create the tables in the empty database (two come below):
 
 ```bash
 helm install step-ca helm/step-ca -f helm/step-ca/env/local/values.yaml \
+  -f $PKI/provisioners.json \
   --set db.host="$RDS_HOST" \
   --set-file certificates.root=$PKI/root_ca.crt \
   --set-file certificates.intermediate=$PKI/intermediate_ca.crt \
   --set kms.intermediateKey="$INT_KEY_URI" \
-  --set-json bootstrapAdmin.provisioner="$(cat $PKI/admin-provisioner.json)"
+  --set replicaCount=1
 kubectl rollout status deployment/step-ca
-kubectl logs deployment/step-ca | grep -E "Migrated|super admin|Serving"
+kubectl logs deployment/step-ca | grep -E "Serving"
 ```
 
 Keep the release name `step-ca` and the namespace `kerckhoffslabs`: the local values and the Intune
@@ -227,8 +230,6 @@ mock use the resulting names (`step-ca.kerckhoffslabs.svc`).
 Expected:
 
 ```text
-Migrated JWK provisioner "admin" with admin permissions
-Created super admin "step" for JWK provisioner "admin"
 Serving HTTPS on :9000 ...
 ```
 
@@ -252,6 +253,16 @@ echo "$(dig +short @$FLOCI_IP $LB | head -1) ca.kerckhoffslabs.local" | sudo tee
 
 The addresses change with every new environment: [Cleanup](#cleanup) removes the line.
 
+Now go to two replicas, as in production. Do it after reading the load balancer's name: on Floci's
+cluster, a change in step-ca's pods clears that name from the Service (the load balancer and its
+addresses stay).
+
+```bash
+helm upgrade step-ca helm/step-ca --reset-then-reuse-values \
+  -f helm/step-ca/env/local/values.yaml -f $PKI/provisioners.json --set replicaCount=2
+kubectl rollout status deployment/step-ca
+```
+
 ## 7. Get a test certificate
 
 Use a separate `step` configuration for this CA, so your personal `~/.step` stays untouched:
@@ -263,12 +274,12 @@ step ca bootstrap --ca-url https://ca.kerckhoffslabs.local \
 step ca health
 ```
 
-`step ca health` prints `ok`. Request a certificate with the `admin` provisioner; `step` asks for
+`step ca health` prints `ok`. Request a certificate with the `ops` provisioner; `step` asks for
 the provisioner password you chose in pki-setup.md:
 
 ```bash
 cd ~/step-ca-local
-step ca certificate test.local test.crt test.key --provisioner admin
+step ca certificate test.local test.crt test.key --provisioner ops
 step certificate verify test.crt --roots root_ca.crt && echo OK
 step certificate inspect test.crt --short
 ```
@@ -278,19 +289,16 @@ credentials, through the same calls step-ca makes against AWS in production. Flo
 CloudTrail events, so the production guide's CloudTrail check doesn't apply; Floci's own log shows
 the calls (`docker logs floci 2>&1 | grep "kms action"`).
 
-Reserve the CA's names, as in production ([administration.md](administration.md#reserve-the-cas-names)).
-These are the local values' `ca.dnsNames`; `step` logs you in as the admin `step` with the same
-password:
+The CA's own names are denied to every provisioner, as in production
+([administration.md](administration.md#reserve-the-cas-names)):
 
 ```bash
-step ca policy authority x509 deny dns ca.kerckhoffslabs.local step-ca \
-  step-ca.kerckhoffslabs.svc step-ca.kerckhoffslabs.svc.cluster.local
-step ca certificate step-ca.kerckhoffslabs.svc test.crt test.key --provisioner admin
+step ca certificate step-ca.kerckhoffslabs.svc test.crt test.key --provisioner ops
 ```
 
-The second command is refused: `dns name "step-ca.kerckhoffslabs.svc" not allowed`.
+It's refused: `dns name "step-ca.kerckhoffslabs.svc" not allowed`.
 
-Next: [administration.md](administration.md) shows how to add admins and provisioners.
+Next: [administration.md](administration.md) shows how to add provisioners.
 
 ## SCEP with the Intune mock
 
@@ -425,14 +433,14 @@ kubectl apply -f docs/dev/intune-mock.yaml
 kubectl rollout status deployment/intune-mock
 ```
 
-### 5. Add the SCEP provisioner and the webhooks
+### 5. Add the SCEP provisioner and the revocation provisioner
 
-With `STEPPATH` set as in step 7 of the main walkthrough, from `~/step-ca-local`. Each command asks for
-the `admin` provisioner's password. The certificate template is step-ca's default one plus the
-CRL's address, as in [intune.md](intune.md#3-scep-provisioner-and-webhooks): the same as the
-CRL's own, `idpURL`.
+From `~/step-ca-local`, add both to the provisioners file, as in
+[intune.md](intune.md#3-scep-provisioner-and-webhooks) steps 3 and 5. The certificate template is
+step-ca's default one plus the CRL's address: the same as the CRL's own, `idpURL`.
 
 ```bash
+cd ~/step-ca-local
 cat > scep.tpl <<EOF
 {
   "subject": {{ toJson .Subject }},
@@ -446,47 +454,44 @@ cat > scep.tpl <<EOF
   "crlDistributionPoints": ["http://pki.kerckhoffslabs.local/crl"]
 }
 EOF
-step ca provisioner add intune --type SCEP \
-  --challenge "$(openssl rand -hex 32)" \
-  --x509-template scep.tpl \
-  --x509-default-dur 720h \
-  --x509-max-dur 720h \
-  --include-root --encryption-algorithm-identifier 2 \
-  --scep-decrypter-certificate-file ra.crt \
-  --scep-decrypter-key-uri "softkms:path=/etc/step-ca/scep/ra.key"
-step ca provisioner webhook add intune intune-challenge --kind SCEPCHALLENGE --cert-type X509 \
-  --url https://step-intune.$NAMESPACE.svc/validate | tee webhook-validate.txt
-step ca provisioner webhook add intune intune-notify --kind NOTIFYING --cert-type X509 \
-  --url https://step-intune.$NAMESPACE.svc/notify | tee webhook-notify.txt
+BRIDGE=https://step-intune.$NAMESPACE.svc
+jq --rawfile tpl scep.tpl --arg crt "$(openssl base64 -A -in ra.crt)" --arg bridge "$BRIDGE" \
+   '.provisioners += [{
+      type: "SCEP", name: "intune",
+      includeRoot: true, encryptionAlgorithmIdentifier: 2,
+      decrypterCertificate: $crt,
+      decrypterKey: "softkms:path=/etc/step-ca/scep/ra.key",
+      claims: {defaultTLSCertDuration: "720h", maxTLSCertDuration: "720h"},
+      options: {
+        x509: {template: $tpl},
+        webhooks: [
+          {name: "intune-challenge", kind: "SCEPCHALLENGE", certType: "X509", url: ($bridge + "/validate")},
+          {name: "intune-notify", kind: "NOTIFYING", certType: "X509", url: ($bridge + "/notify")}
+        ]}}]' \
+   $PKI/provisioners.json > provisioners.new && mv provisioners.new $PKI/provisioners.json
 ```
 
-The provisioner stores only the path of the RA key, which step-ca reads from the mounted Secret.
-The random `--challenge` is a safety net: without a challenge webhook, step-ca would otherwise
-accept an empty challenge ([intune.md](intune.md#3-scep-provisioner-and-webhooks)).
-
-The revocation CronJob's provisioner, which can only revoke: its certificate template always fails
-([intune.md](intune.md#5-the-revocation-provisioner)). Its key and password go into a Secret in the
-next step:
+The revocation CronJob's provisioner, which can only revoke: its certificate template always fails.
+Its key and password go into a Secret in the next step:
 
 ```bash
-echo '{{ fail "intune-revoke only revokes certificates" }}' > revoke-deny.tpl
 openssl rand -hex 32 | tr -d '\n' > revoke.pass
-step ca provisioner add intune-revoke --type JWK --create \
-  --password-file revoke.pass --x509-template revoke-deny.tpl
-step ca provisioner list | jq -r '.[] | select(.name=="intune-revoke") | .encryptedKey' \
-  | tr -d '\n' > revoke.key
+step crypto jwk create revoke.pub.json revoke.key.json --kty EC --curve P-256 --use sig \
+  --password-file revoke.pass
+step crypto jose format < revoke.key.json | tr -d '\n' > revoke.key
+jq --argjson key "$(cat revoke.pub.json)" --rawfile enc revoke.key \
+   '.provisioners += [{type: "JWK", name: "intune-revoke", key: $key, encryptedKey: $enc,
+     options: {x509: {template: "{{ fail \"intune-revoke only revokes certificates\" }}"}}}]' \
+   $PKI/provisioners.json > provisioners.new && mv provisioners.new $PKI/provisioners.json
+rm revoke.key.json
 ```
 
 ### 6. Install the bridge
 
-Give the bridge the two webhook secrets. The mock accepts any client secret:
+Give the bridge its Secrets. The mock accepts any client secret:
 
 ```bash
-kubectl create secret generic step-intune-secrets \
-  --from-literal=INTUNE_CLIENT_SECRET=local-mock-secret \
-  --from-literal=SCEP_VALIDATE_SECRET="$(sed -n 's/^Secret: *//p' webhook-validate.txt)" \
-  --from-literal=SCEP_NOTIFY_SECRET="$(sed -n 's/^Secret: *//p' webhook-notify.txt)"
-rm webhook-validate.txt webhook-notify.txt
+kubectl create secret generic step-intune-secrets --from-literal=INTUNE_CLIENT_SECRET=local-mock-secret
 kubectl create secret generic step-intune-revoke --from-file=key=revoke.key --from-file=password=revoke.pass
 rm revoke.key revoke.pass
 ```
@@ -498,22 +503,26 @@ helm install step-intune helm/step-intune -f helm/step-intune/env/local/values.y
 kubectl rollout status deployment/step-intune
 ```
 
-`helm/step-intune/env/local/values.yaml` points the bridge at the mock, makes it trust the local root, and turns on
-mutual TLS: the bridge answers `/validate` and `/notify` only to step-ca's own certificate
-(`step-ca.kerckhoffslabs.svc`), and its `starting` log line shows `mtls=true`. Its log also warns
-that the Microsoft endpoints aren't Microsoft's: expected here.
+`helm/step-intune/env/local/values.yaml` points the bridge at the mock, makes it trust the local
+root, and turns on mutual TLS with unsigned webhook calls: the bridge answers `/validate` and
+`/notify` only to step-ca's own certificate (`step-ca.kerckhoffslabs.svc`), and its `starting` log
+line shows `mtls=true`. Its log also warns that the Microsoft endpoints aren't Microsoft's:
+expected here.
 
 It also installs the revocation CronJob, `step-intune-revoke`, which runs every 15 minutes against
 the mock and step-ca. Its `revoke.issuerName` is the intermediate's common name with pki-setup.md's
 `CA_NAME`, `Example Corp Intermediate CA`; with another name, set yours in the file.
 
-### 7. Restart step-ca
+### 7. Upgrade step-ca
 
-step-ca starts its SCEP listener and registers `/scep/intune` only when it starts:
+Apply the two provisioners. The upgrade restarts step-ca, which starts its SCEP listener and
+registers `/scep/intune`:
 
 ```bash
-kubectl rollout restart deployment/step-ca
+helm upgrade step-ca helm/step-ca --reset-then-reuse-values \
+  -f helm/step-ca/env/local/values.yaml -f $PKI/provisioners.json
 kubectl rollout status deployment/step-ca
+step ca provisioner list | jq -r '.[].name'
 ```
 
 ### 8. Enroll
@@ -622,11 +631,11 @@ command prints the same one. The last fails with `certificate revoked`. Run befo
 it prints `device.crt: OK`: the CRL's address matches the certificate's, so the CRL applies to it.
 
 To revoke by hand instead, without Intune: `step ca revoke --reason "test" $SERIAL`, with the
-`admin` provisioner.
+`ops` provisioner.
 
 To clean up this part: `helm uninstall step-intune`, `kubectl delete -f docs/dev/intune-mock.yaml`,
-delete the three Secrets, and remove the two provisioners (`step ca provisioner remove intune` and
-`intune-revoke`).
+delete the three Secrets, remove the two provisioners (`intune` and `intune-revoke`) from
+`$PKI/provisioners.json`, and upgrade step-ca.
 
 ## Connect to the database
 
@@ -637,23 +646,23 @@ kubectl run psql --rm -it --image=postgres:18 --restart=Never -- \
   psql "host=$RDS_HOST user=stepca dbname=stepca sslmode=require"
 ```
 
-step-ca stores everything (provisioners, admins, issued certificates, ACME state) in its own tables
-there (`\dt`).
+step-ca stores what it records at runtime (issued certificates, revocations, the CRL, used tokens,
+ACME state) in its own tables there (`\dt`).
 
 ## Changing the configuration
 
-Change `helm/step-ca/env/local/values.yaml` (or add `--set` flags) and upgrade. The pod restarts by
-itself when `ca.json` or the certificates change:
+Change `helm/step-ca/env/local/values.yaml` or `$PKI/provisioners.json` (or add `--set` flags) and
+upgrade. The pods restart by themselves, one at a time, when `ca.json` or the certificates change:
 
 ```bash
-helm upgrade step-ca helm/step-ca --reset-then-reuse-values -f helm/step-ca/env/local/values.yaml
+helm upgrade step-ca helm/step-ca --reset-then-reuse-values \
+  -f helm/step-ca/env/local/values.yaml -f $PKI/provisioners.json
 ```
 
 After rebuilding the image, push it again (step 5) and restart step-ca
 (`kubectl rollout restart deployment/step-ca`): the values pull the `dev` tag on every start.
 
-Provisioners and admins are **not** in the values: they live in the database and are managed with
-`step ca provisioner` and `step ca admin` (see [administration.md](administration.md)).
+Provisioners are values too, in `$PKI/provisioners.json` ([administration.md](administration.md)).
 
 ## Stopping and starting
 
@@ -685,8 +694,8 @@ keys in `floci_floci-data`, the cluster, the database and the registry in `floci
 | Log: `AccessDeniedException` | The IAM or key policy refuses the call, as AWS would (production guide, steps 2 and 3). |
 | step-ca can't connect to the database: certificate verification fails | The `rds-ca-bundle` ConfigMap doesn't hold Floci's CA (step 6). |
 | Log: `password authentication failed` | The `step-ca-db` Secret doesn't hold the password of the database's `stepca` role. |
-| Log: `error creating first provisioner` / password prompt | `bootstrapAdmin.provisioner` is missing or isn't valid JSON. |
-| `kubectl get service step-ca` stays `<pending>`, but `aws elbv2 describe-load-balancers` lists its load balancer as `active` | The controller created it but didn't record its name on the Service (seen once on Floci). Have it reconcile again: `kubectl annotate service step-ca reconcile=$(date +%s) --overwrite`. |
+| `helm install` fails: `provisioners` | The provisioners file is missing (`-f $PKI/provisioners.json`) or empty (pki-setup.md step 5). |
+| `kubectl get service step-ca` stays `<pending>`, but `aws elbv2 describe-load-balancers` lists its load balancer as `active` | On Floci's cluster, a change in step-ca's pods (a new replica, a restart) clears the name the controller recorded on the Service. Have it reconcile again: `kubectl annotate service step-ca reconcile=$(date +%s) --overwrite`. |
 | step-ca log: `http: TLS handshake error from ...: EOF` every few seconds | The load balancer's TCP health checks, which open a connection and close it. Harmless; production's load balancer does the same. |
 | Pod in `CrashLoopBackOff`, log: `error connecting to PostgreSQL database` | The database is down (`aws rds describe-db-instances`). step-ca keeps restarting and recovers on its own once it's back, though Kubernetes waits longer between retries the longer the outage lasts. |
 

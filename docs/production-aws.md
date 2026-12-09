@@ -224,21 +224,33 @@ Copy `helm/step-ca/env/production/values.example.yaml` to `helm/step-ca/env/prod
 - `kms.region`;
 - `db.host`.
 
-Then install it:
+The provisioners come from `$PKI/provisioners.json`, made in pki-setup.md step 5. Keep it, and your
+values file, in your deployment repository: from now on, a provisioner change is a reviewed change
+to that file and a `helm upgrade` ([administration.md](administration.md#the-provisioners-file)).
+
+Install with **one replica** first: on an empty database, two replicas starting together race to
+create step-ca's tables, and one of them fails. Then go to two:
 
 ```bash
 PKI=~/step-ca-pki
 helm install step-ca helm/step-ca -n $NAMESPACE -f helm/step-ca/env/production/values.yaml \
+  -f $PKI/provisioners.json \
   --set-file certificates.root=$PKI/root_ca.crt \
   --set-file certificates.intermediate=$PKI/intermediate_ca.crt \
   --set kms.intermediateKey="$INT_KEY_URI" \
-  --set-json bootstrapAdmin.provisioner="$(cat $PKI/admin-provisioner.json)"
+  --set replicaCount=1
 kubectl -n $NAMESPACE rollout status deployment/step-ca
-kubectl -n $NAMESPACE logs deployment/step-ca | grep -E "Migrated|super admin|Serving"
+kubectl -n $NAMESPACE logs deployment/step-ca | grep -E "Serving"
 ```
 
-The logs should show the `admin` provisioner being migrated, the super admin `step` being created,
-and step-ca serving HTTPS.
+The log shows step-ca serving HTTPS. Then switch to the values file's `replicaCount` (2):
+
+```bash
+helm upgrade step-ca helm/step-ca -n $NAMESPACE --reset-then-reuse-values \
+  -f helm/step-ca/env/production/values.yaml -f $PKI/provisioners.json \
+  --set replicaCount=2
+kubectl -n $NAMESPACE rollout status deployment/step-ca
+```
 
 Create a DNS record for each name in `ca.dnsNames`, pointing at the load balancer:
 
@@ -265,7 +277,7 @@ export STEPPATH=~/.step-prod
 step ca bootstrap --ca-url https://ca.internal.example.com \
   --fingerprint "$(step certificate fingerprint $PKI/root_ca.crt)"
 step ca health
-step ca certificate test.example.com test.crt test.key --provisioner admin
+step ca certificate test.example.com test.crt test.key --provisioner ops
 step certificate verify test.crt --roots $PKI/root_ca.crt && echo OK
 ```
 
@@ -280,9 +292,9 @@ aws cloudtrail lookup-events --lookup-attributes AttributeKey=EventName,Attribut
 ```
 
 You should see `assumed-role/step-ca/...`, the intermediate key, and `ok`. CloudTrail can take a few
-minutes to show events. Then reserve the CA's names
-([administration.md](administration.md#reserve-the-cas-names)) and add named admins (the same
-page).
+minutes to show events. Check that the CA's own names are refused
+([administration.md](administration.md#reserve-the-cas-names)), then add the provisioners your
+clients need (the same page).
 
 ## Exposure: internal or internet-facing
 
@@ -296,26 +308,20 @@ Other clients may need the CA itself from the internet, for example ACME clients
 In that case:
 
 1. Change `service.beta.kubernetes.io/aws-load-balancer-scheme` to `internet-facing`.
-2. Add the public DNS name to `ca.dnsNames`, and to the CA-wide policy
-   ([administration.md](administration.md#reserve-the-cas-names)).
+2. Add the public DNS name to `ca.dnsNames` (the chart denies it to every provisioner,
+   [administration.md](administration.md#reserve-the-cas-names)).
 3. Restrict who can connect, where you can, with
    `service.beta.kubernetes.io/load-balancer-source-ranges` or the NLB's security group.
 4. `helm upgrade`.
 
-Know the trade-off: **the admin API is served on the same port**. Once the CA is internet-facing,
-anyone can reach the endpoints that add and remove provisioners and admins. They're protected only
-by admin credentials. If you go public:
-
-- **Remove the bootstrap `admin` provisioner and the `step` admin before exposing the CA**
-  ([administration.md](administration.md#replace-the-default-admin)). Every JWK provisioner's
-  encrypted private key is published on the CA's public `/provisioners` endpoint, so anyone can
-  download it and try to guess its password offline.
-- Give admins strong credentials: an OIDC provisioner backed by your identity provider is better
-  than JWK passwords. Any JWK provisioner that stays needs a long random password.
-- Consider a second, internal deployment for administration.
+There's no admin API to expose: remote administration is off, and provisioners change only through
+`helm upgrade`. What an internet-facing CA does expose is every JWK provisioner's encrypted private
+key, on its public `/provisioners` endpoint: anyone can download it and try to guess its password
+offline. Before going public, give every JWK provisioner that stays a long random password, or
+replace it with an OIDC provisioner backed by your identity provider.
 
 Don't put an HTTP Ingress or a TLS-terminating load balancer in front of the main `step-ca`
-Service. ACME and admin login rely on step-ca terminating TLS itself. (The SCEP-only Service is
+Service. ACME and the `step` CLI's certificate renewal rely on step-ca terminating TLS itself. (The SCEP-only Service is
 different: its load balancer terminates TLS, see [intune.md](intune.md).)
 
 ## Database password rotation
@@ -332,13 +338,16 @@ kubectl -n $NAMESPACE rollout restart deployment/step-ca
 To change values or move to a new image tag:
 
 ```bash
-helm upgrade step-ca helm/step-ca -n $NAMESPACE --reset-then-reuse-values -f helm/step-ca/env/production/values.yaml
+helm upgrade step-ca helm/step-ca -n $NAMESPACE --reset-then-reuse-values \
+  -f helm/step-ca/env/production/values.yaml -f $PKI/provisioners.json
 ```
 
-`--reset-then-reuse-values` keeps the values you set at install time (certificates, key URI,
-bootstrap provisioner) while picking up new defaults from a newer chart version.
+`--reset-then-reuse-values` keeps the values you set at install time (certificates, key URI)
+while picking up new defaults from a newer chart version. Coming from a chart version with
+`bootstrapAdmin`, migrate first ([administration.md](administration.md#migrate-from-remote-administration)).
 
-The pod restarts automatically when values change `ca.json` or the chart's certificates ConfigMap.
+The pods restart automatically, one at a time, when values change `ca.json` (provisioners
+included) or the chart's certificates ConfigMap.
 It does **not** restart when something the chart only references changes:
 `certificates.existingConfigMap`, `rds-ca-bundle`, or the `step-ca-db` password. After changing one
 of those, run `kubectl -n $NAMESPACE rollout restart deployment/step-ca`. To renew the intermediate

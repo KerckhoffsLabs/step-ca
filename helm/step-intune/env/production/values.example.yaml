@@ -19,7 +19,7 @@ intune:
   clientId: 66666666-7777-8888-9999-000000000000
   # Commercial cloud: leave the endpoints empty.
 
-# INTUNE_CLIENT_SECRET, SCEP_VALIDATE_SECRET and SCEP_NOTIFY_SECRET.
+# INTUNE_CLIENT_SECRET (with webhook.allowUnsigned below, the webhook secrets aren't read).
 secrets:
   existingSecret: step-intune-secrets
 
@@ -32,6 +32,11 @@ tls:
 clientAuth:
   caConfigMap: step-ca-certs
   dnsNames: [ca.internal.example.com]
+
+# step-ca's provisioners are in ca.json, which can't hold a webhook secret: step-ca signs its calls
+# with an empty key. Accept them; clientAuth above is then the only check (docs/intune.md, step 6).
+webhook:
+  allowUnsigned: true
 
 # Carry out the revocations Intune requests (a device retired or wiped, a profile removed), every
 # 15 minutes, with the intune-revoke provisioner (docs/intune.md).

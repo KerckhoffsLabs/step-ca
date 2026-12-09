@@ -9,16 +9,14 @@ Reach it inside the cluster:
   step ca bootstrap --ca-url https://{{ include "step-ca.fullname" . }}.{{ .Release.Namespace }}.svc{{ if ne (int .Values.service.port) 443 }}:{{ .Values.service.port }}{{ end }} --fingerprint "$(step certificate fingerprint root_ca.crt)"
 {{- end }}
 
-First start: the "{{ .Values.bootstrapAdmin.provisioner.name }}" provisioner is moved into the database and becomes
-the super admin "step". See docs/administration.md.
+Provisioners: {{ range $i, $p := .Values.provisioners }}{{ if $i }}, {{ end }}{{ $p.name }} ({{ $p.type }}){{ end }}.
+They come from the values: change them with helm upgrade (docs/administration.md).
 {{- if .Values.scep.enabled }}
 
 SCEP is on. Devices enroll through svc/{{ include "step-ca.fullname" . }}-scep (HTTP listener: /scep and /crl only).
 The RA key comes from the Secrets Manager secret {{ .Values.scep.raKey.secretsManager.secret }}: step-ca
-doesn't start until it can read it. Create the SCEP provisioner with the mounted RA key:
-  --scep-decrypter-key-uri "softkms:path=/etc/step-ca/scep/{{ .Values.scep.raKey.key }}"
-then restart step-ca, which registers /scep/<provisioner> only at startup:
-  kubectl -n {{ .Release.Namespace }} rollout restart deployment/{{ include "step-ca.fullname" . }}
+doesn't start until it can read it. A SCEP provisioner refers to the mounted RA key as
+  "decrypterKey": "softkms:path=/etc/step-ca/scep/{{ .Values.scep.raKey.key }}"
 {{- if .Values.ingress.enabled }}
 Public endpoint, once the load balancer is up and {{ .Values.ingress.host }} points to it:
   https://{{ .Values.ingress.host }}/scep/<provisioner>{{ if .Values.crl.enabled }}, and the CRL at http://{{ .Values.ingress.host }}/crl{{ end }}

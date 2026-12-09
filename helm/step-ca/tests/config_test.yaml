@@ -9,7 +9,6 @@ tests:
     template: templates/configmap-config.yaml
     asserts:
       - isKind: {of: ConfigMap}
-      - matchRegex: {path: 'data["ca.json"]', pattern: '"enableAdmin": true'}
       - matchRegex: {path: 'data["ca.json"]', pattern: '"type": "awskms"'}
       - matchRegex: {path: 'data["ca.json"]', pattern: '"uri": "awskms:region=eu-west-1"'}
       - matchRegex: {path: 'data["ca.json"]', pattern: '"key": "awskms:key-id=11111111-2222-3333-4444-555555555555"'}
@@ -19,7 +18,7 @@ tests:
       - matchRegex: {path: 'data["ca.json"]', pattern: '"type": "postgresql"'}
       - matchRegex: {path: 'data["ca.json"]', pattern: '"dataSource": "postgresql://stepca@db.example.test:5432/\?sslmode=require"'}
       - matchRegex: {path: 'data["ca.json"]', pattern: '"database": "stepca"'}
-      - matchRegex: {path: 'data["ca.json"]', pattern: '"provisioners": \[\s*\{[^\]]*"name": "admin"'}
+      - matchRegex: {path: 'data["ca.json"]', pattern: '"provisioners": \[\s*\{[^\]]*"name": "ops"'}
       - matchRegex: {path: 'data["ca.json"]', pattern: '"address": ":9000"'}
       - notMatchRegex: {path: 'data["ca.json"]', pattern: '(?i)password'}
 

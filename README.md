@@ -14,8 +14,8 @@ The same Helm charts run in production on AWS and locally, on an AWS account emu
 (EKS, KMS, RDS) with an Intune mock; only the values differ.
 
 ```text
-admins, services ──HTTPS──▶ step-ca ──▶ AWS KMS (CA keys: sign only, never exported)
-devices ──SCEP──▶ step-ca      │   └──▶ PostgreSQL (provisioners, admins, issued certificates)
+services, ACME ──HTTPS──▶ step-ca ──▶ AWS KMS (CA keys: sign only, never exported)
+devices ──SCEP──▶ step-ca      │   └──▶ PostgreSQL (issued certificates, revocations, CRL)
                                └──HTTPS──▶ step-intune bridge ──▶ Microsoft Intune
 ```
 
@@ -31,7 +31,7 @@ Read in this order:
    - [local-development.md](docs/local-development.md): the production setup on your machine, on an
      AWS account emulated by Floci (EKS, KMS, RDS, ECR);
    - [production-aws.md](docs/production-aws.md): EKS, AWS KMS and RDS for PostgreSQL.
-4. [administration.md](docs/administration.md): managing admins and provisioners on a running CA.
+4. [administration.md](docs/administration.md): managing provisioners, as Helm values.
 5. [intune.md](docs/intune.md), if Intune-managed devices need certificates: SCEP enrollment
    through the step-intune bridge.
    [local-development.md](docs/local-development.md#scep-with-the-intune-mock) runs the same flow

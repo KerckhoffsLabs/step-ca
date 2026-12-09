@@ -8,7 +8,7 @@ account emulated by Floci; only the values differ.
 
 ```text
                       ┌─────────────────── Kubernetes namespace ───────────────────┐
- admins and clients ─▶│ Service :443 (TLS passed through) ──▶ step-ca pod (:9000)  │
+ clients            ─▶│ Service :443 (TLS passed through) ──▶ step-ca pod (:9000)  │
  (step CLI, ACME,     │                                         │       │          │
   SCEP, ...)          │   ca.json        ConfigMap, read-only ──┤       │          │
                       │   root + intermediate certs  ConfigMap ─┘       │          │
@@ -25,13 +25,13 @@ account emulated by Floci; only the values differ.
   `step` CLI.
 - **The CA's private keys** are in AWS KMS (Floci locally). step-ca never sees them; it asks KMS to
   sign. The root key is only used during setup and renewals.
-- **The database** (PostgreSQL) holds everything that changes at runtime: provisioners, admins,
-  issued certificates and ACME state.
-- **The Service** passes TLS straight through. step-ca terminates TLS itself, which ACME and admin
-  login need.
+- **The database** (PostgreSQL) holds what step-ca records while it runs: issued certificates,
+  revocations, the CRL, used one-time tokens and ACME state. All replicas share it.
+- **The Service** passes TLS straight through. step-ca terminates TLS itself, which ACME and the
+  `step` CLI's certificate renewal need.
 - **For Microsoft Intune (optional)**, two more pieces, described in [intune.md](intune.md):
   - a second Service, `step-ca-scep`, publishing only step-ca's plain-HTTP listener, which serves
-    `/scep/...` and `/crl` and never the admin API. An Application Load Balancer puts it on one
+    `/scep/...` and `/crl` and nothing else. An Application Load Balancer puts it on one
     public PKI hostname, `/scep/...` over HTTPS and `/crl` over plain HTTP only. Devices enroll
     through it, from the internet if needed, while the main Service stays internal;
   - the **step-intune bridge** (`images/step-intune`, chart `helm/step-intune`), which step-ca calls
@@ -46,29 +46,45 @@ account emulated by Floci; only the values differ.
 | Addresses, DNS names, KMS and database settings | `ca.json`, rendered by the chart into a ConfigMap | `helm upgrade` |
 | Root and intermediate certificates (public) | ConfigMap from chart values | `helm upgrade` (e.g. intermediate renewal) |
 | Private keys | AWS KMS, created by `terraform/step-ca` | the one-time [PKI setup](pki-setup.md) |
-| Provisioners and admins | PostgreSQL | admins, at runtime ([administration.md](administration.md)) |
+| Provisioners, CA-wide name policy | `ca.json`, from Helm values kept in your deployment repository | a reviewed change and `helm upgrade` ([administration.md](administration.md)) |
+| Issued certificates, revocations, CRL, one-time tokens, ACME state | PostgreSQL | step-ca, at runtime |
 | Database password | Kubernetes Secret, given to step-ca as `PGPASSWORD` | you, outside the chart |
 | SCEP RA key (Intune only) | AWS Secrets Manager (secret created by `terraform/step-ca`), mounted read-only into step-ca by the Secrets Store CSI Driver | you, with the AWS CLI ([intune.md](intune.md)) |
 | Bridge's Entra app and its permissions (Intune only) | Entra ID, Terraform state in S3 | `terraform/entra` ([intune.md](intune.md#the-bridges-entra-app)) |
-| Bridge secrets (Intune only) | Kubernetes Secret: Entra client secret, webhook secrets | you, outside the chart |
+| Bridge secret (Intune only) | Kubernetes Secret: the Entra client secret | you, outside the chart |
 | AWS access | IAM role through EKS Pod Identity | `terraform/step-ca` |
 | AWS resources (cluster, keys, roles, database) | Terraform state in S3 | `terraform apply`, the same code locally and in production |
 
 `ca.json` contains no secrets. That's why it can be a ConfigMap, and why the chart works the same
 with plain Helm or a GitOps tool.
 
-**Remote administration is always on.** On its first start, step-ca moves the bootstrap `admin`
-provisioner from `ca.json` into the database and creates the super admin `step`. From then on, the
-database is the source of truth for provisioners and admins; the copy in `ca.json` is ignored.
+**Remote administration is off.** step-ca reads its provisioners from `ca.json` only, and every
+replica reads the same ConfigMap. A change is a `helm upgrade`, which restarts the replicas one at a
+time on the new configuration. With remote administration on, each replica would load provisioners
+from the database only when it starts, and a change made through one replica would stay invisible
+to the others until they restart: a stale replica refuses a new provisioner's tokens, or issues
+without a newly added webhook.
 
-**Which clients can get certificates depends only on the provisioners** an admin configures (JWK,
-ACME, OIDC, SCEP, ...). The chart doesn't assume any.
+That's what lets production run **two replicas**: spread across zones and nodes, with a
+PodDisruptionBudget keeping one up during node drains, sharing the database.
+
+**Which clients can get certificates depends only on the provisioners** in the values (JWK, ACME,
+OIDC, SCEP, ...). The chart doesn't assume any beyond the first one, from
+[pki-setup.md](pki-setup.md#5-create-the-first-provisioner).
 
 One CA-wide policy sits on top of them: **no provisioner may issue a certificate for the CA's own
-names** (`ca.dnsNames`). Otherwise anyone holding a JWK or ACME provisioner could get a certificate
-that passes for step-ca, towards clients and towards the Intune bridge, which recognizes step-ca by
-its client certificate. An admin sets it after installation
+names**. The chart writes it into `ca.json` from `ca.dnsNames`. Otherwise anyone holding a JWK
+provisioner's password could get a certificate that passes for step-ca, towards clients and
+towards the Intune bridge, which recognizes step-ca by its client certificate
 ([administration.md](administration.md#reserve-the-cas-names)).
+
+**Webhook calls are authenticated by mutual TLS alone.** step-ca doesn't read a webhook's secret
+from `ca.json`, so it signs its webhook calls with an empty key, which anyone can reproduce. The
+Intune bridge accepts them only from a client certificate chaining to the root and carrying
+step-ca's name, which, thanks to the policy, only step-ca has: it issues it to itself with the
+intermediate key in KMS. That's one check where, with remote administration, there were two
+(signature and certificate); the signature's secret sat in the database and in a Kubernetes
+Secret anyway.
 
 ## Design rules
 
@@ -82,10 +98,10 @@ everything else works.
   it lives in AWS Secrets Manager, from which the Secrets Store CSI Driver mounts it into step-ca's
   pod only, and never in a Kubernetes Secret, Git, Helm values, Terraform's state or the database. No other key may follow it out of KMS. Why and how: [intune.md](intune.md).
 - **No secret in Git, in a ConfigMap or in Helm values.** That covers the database password, AWS
-  credentials and admin provisioner passwords. Secrets live in Kubernetes Secrets (or come from the
+  credentials and provisioner passwords. Secrets live in Kubernetes Secrets (or come from the
   pod's IAM role) and are only referenced by the chart.
-- **step-ca never needs an interactive prompt to start.** That's why `ca.json` always carries the
-  bootstrap admin provisioner.
+- **step-ca never needs an interactive prompt to start.** Its whole configuration is in `ca.json`
+  and the mounted files.
 - **Local works the way production works.** Local development must not depend on anything that
   can't exist in production (file keys, a different `ca.json` layout, a code path production doesn't
   use). The environments differ only in values: Helm values, and Terraform variables and backend
@@ -102,10 +118,6 @@ Not covered (yet):
 - **Creating the network.** `terraform/eks` creates the cluster and the load balancer controller,
   and `terraform/step-ca` the CA's keys, IAM role, secrets and database, but both go into a VPC
   and subnets you provide ([production-aws.md](production-aws.md#prerequisites)).
-- **High availability.** The chart is ready for several replicas: a PodDisruptionBudget when
-  `replicaCount` is greater than 1, and replicas spread across zones and nodes. Keep one replica
-  for now: each replica loads provisioners and admins from the database only when it starts, so a
-  change made through one replica isn't seen by the others until they restart.
 - **SSH certificates.**
 - **Revocation of the intermediate.** Nothing publishes a CRL signed by the root, so the
   intermediate certificate carries no CRL address and can't be revoked in a way clients see.

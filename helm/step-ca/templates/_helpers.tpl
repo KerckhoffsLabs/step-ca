@@ -51,6 +51,53 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 
 {{/* Fails when a certificate is missing and no existing ConfigMap provides them. */}}
 {{- define "step-ca.validate" -}}
+{{- if and .Values.bootstrapAdmin .Values.bootstrapAdmin.provisioner }}
+{{- fail "bootstrapAdmin was replaced by provisioners: remote administration is off and provisioners come from the values (docs/administration.md#migrate-from-remote-administration)" }}
+{{- end }}
+{{- if not .Values.provisioners }}
+{{- fail "provisioners is empty: step-ca needs at least one (docs/pki-setup.md#5-create-the-first-provisioner)" }}
+{{- end }}
+{{- /* Settings step-ca ignores in ca.json, or that would put a secret in this ConfigMap. */ -}}
+{{- $names := list }}
+{{- range .Values.provisioners }}
+{{- if has .name $names }}
+{{- fail (printf "provisioner names must be unique: %s" .name) }}
+{{- end }}
+{{- $names = append $names .name }}
+{{- if and (eq .type "SCEP") .challenge }}
+{{- fail (printf "provisioner %s: a static SCEP challenge is a secret, and ca.json is a ConfigMap; validate enrollments with a SCEPCHALLENGE webhook (docs/intune.md)" .name) }}
+{{- end }}
+{{- if eq .type "SCEP" }}
+{{- $scep := . }}
+{{- if hasKey $scep "decrypterKeyURI" }}
+{{- fail (printf "provisioner %s: decrypterKeyURI isn't read from ca.json; the key is decrypterKey (docs/intune.md)" $scep.name) }}
+{{- end }}
+{{- range $field := list "decrypterKeyPEM" "decrypterKeyPassword" }}
+{{- if hasKey $scep $field }}
+{{- fail (printf "provisioner %s: %s is a secret, and ca.json is a ConfigMap; mount the RA key with scep.raKey and set decrypterKey to its softkms:path= (docs/intune.md)" $scep.name $field) }}
+{{- end }}
+{{- end }}
+{{- $kinds := list }}
+{{- range ((.options | default dict).webhooks | default list) }}
+{{- $kinds = append $kinds .kind }}
+{{- end }}
+{{- if not (has "SCEPCHALLENGE" $kinds) }}
+{{- fail (printf "provisioner %s: a SCEP provisioner needs a SCEPCHALLENGE webhook; without one and without a static challenge, step-ca accepts an empty challenge from anyone (docs/intune.md)" .name) }}
+{{- end }}
+{{- end }}
+{{- $p := . }}
+{{- range ((.options | default dict).webhooks | default list) }}
+{{- $wh := . }}
+{{- range $field := list "secret" "bearerToken" "basicAuth" }}
+{{- if hasKey $wh $field }}
+{{- fail (printf "provisioner %s, webhook %s: %s is not read from ca.json (step-ca signs with an empty key); the bridge authenticates step-ca by mutual TLS instead (docs/intune.md)" $p.name $wh.name $field) }}
+{{- end }}
+{{- end }}
+{{- if .disableTLSClientAuth }}
+{{- fail (printf "provisioner %s, webhook %s: disableTLSClientAuth stops step-ca from presenting its certificate, the only way the receiver can authenticate it (docs/intune.md)" $p.name .name) }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- if and .Values.crl.enabled (not .Values.scep.enabled) }}
 {{- fail "crl.enabled needs scep.enabled: the CRL is published on the SCEP Service (docs/intune.md)" }}
 {{- end }}
@@ -73,6 +120,34 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end }}
 {{- end }}
 
+{{/*
+The CA-wide policy: the policy value, plus a deny of every ca.dnsNames entry (names under dns, IP
+addresses under ip), added to the user's own deny lists so no value can remove them. Without it, a
+provisioner that lets the requester choose names could issue a certificate that passes for step-ca
+(docs/architecture.md).
+*/}}
+{{- define "step-ca.policy" -}}
+{{- $policy := deepCopy (.Values.policy | default dict) -}}
+{{- $x509 := (hasKey $policy "x509") | ternary (index $policy "x509") dict | default dict -}}
+{{- $deny := (hasKey $x509 "deny") | ternary (index $x509 "deny") dict | default dict -}}
+{{- $dns := list -}}
+{{- $ips := list -}}
+{{- range .Values.ca.dnsNames -}}
+{{- if or (regexMatch "^[0-9.]+$" .) (contains ":" .) -}}
+{{- $ips = append $ips . -}}
+{{- else -}}
+{{- $dns = append $dns . -}}
+{{- end -}}
+{{- end -}}
+{{- $_ := set $deny "dns" (concat ($deny.dns | default list) $dns | uniq) -}}
+{{- if $ips -}}
+{{- $_ := set $deny "ip" (concat ($deny.ip | default list) $ips | uniq) -}}
+{{- end -}}
+{{- $_ := set $x509 "deny" $deny -}}
+{{- $_ := set $policy "x509" $x509 -}}
+{{- toYaml $policy -}}
+{{- end }}
+
 {{- define "step-ca.caJson" -}}
 {{- $config := dict
   "root" "/etc/step-ca/certs/root_ca.crt"
@@ -83,7 +158,7 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
   "logger" (dict "format" .Values.ca.logFormat)
   "kms" (dict "type" "awskms" "uri" (printf "awskms:region=%s" .Values.kms.region))
   "db" (dict "type" "postgresql" "dataSource" (include "step-ca.dataSource" .) "database" .Values.db.database)
-  "authority" (dict "enableAdmin" true "provisioners" (list .Values.bootstrapAdmin.provisioner))
+  "authority" (dict "provisioners" .Values.provisioners "policy" (include "step-ca.policy" . | fromYaml))
 -}}
 {{- if .Values.scep.enabled }}
 {{- $_ := set $config "insecureAddress" ":9080" }}

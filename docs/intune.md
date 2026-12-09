@@ -60,13 +60,13 @@ KMS, and the [design rules](architecture.md#design-rules) make this exception ex
 - It's stored in **AWS Secrets Manager** (encrypted with KMS, access controlled by IAM). The
   **Secrets Store CSI Driver** reads it with step-ca's own role when step-ca's pod starts and mounts
   it read-only, in memory, into that pod only. No Kubernetes Secret holds it. It's never in Git, in
-  Helm values, in Terraform's state or in the step-ca database: the provisioner only stores the
+  Helm values, in Terraform's state or in the step-ca database: the provisioner only names the
   file's path.
 
 **Devices reach a SCEP-only endpoint.** step-ca serves SCEP on a second, plain-HTTP listener that
-answers only `/scep/...` and `/crl` (the certificate revocation list), never the admin API. The
-chart publishes that listener on its own Service, `step-ca-scep`, so the main CA (and its admin
-API) stays internal even when devices enroll from the internet.
+answers only `/scep/...` and `/crl` (the certificate revocation list), nothing else. The chart
+publishes that listener on its own Service, `step-ca-scep`, so the main CA stays internal even when
+devices enroll from the internet.
 
 **One public PKI hostname**, `$PKI_HOST` (e.g. `pki.example.com`), on an Application Load Balancer
 that the AWS Load Balancer Controller makes from two Ingresses of the chart:
@@ -117,7 +117,8 @@ the ALB routes by path, which a network load balancer can't.
   ([below](#the-bridges-entra-app)); to create it by hand instead, the click path is in
   step-intune's
   [step-ca setup guide](https://github.com/KerckhoffsLabs/step-intune/blob/main/docs/step-ca-setup.md#1-entra-id-app-registration).
-- Your `step` CLI connected to the CA as an admin ([administration.md](administration.md)).
+- Your `step` CLI connected to the CA, and its provisioners file, `provisioners.json`
+  ([administration.md](administration.md)).
 
 ### The bridge's Entra app
 
@@ -241,7 +242,11 @@ keep it internal.
 
 ## 3. SCEP provisioner and webhooks
 
-Write its certificate template: step-ca's default one, plus the CRL's address, so that whoever
+The provisioners are Helm values: this step and the next two add theirs to the provisioners file
+(`provisioners.json`, [administration.md](administration.md#the-provisioners-file)), and step 7
+applies them.
+
+Write the certificate template: step-ca's default one, plus the CRL's address, so that whoever
 checks a device's certificate knows where to look for its revocation:
 
 ```bash
@@ -260,62 +265,56 @@ cat > scep.tpl <<EOF
 EOF
 ```
 
-Create the provisioner. It refers to the mounted RA key by path; only that path and the RA
-certificate go into the database:
-
-```bash
-step ca provisioner add intune --type SCEP \
-  --challenge "$(openssl rand -hex 32)" \
-  --x509-template scep.tpl \
-  --x509-default-dur $((DEVICE_CERT_DAYS * 24))h \
-  --x509-max-dur $((DEVICE_CERT_DAYS * 24))h \
-  --include-root --encryption-algorithm-identifier 2 \
-  --scep-decrypter-certificate-file ra.crt \
-  --scep-decrypter-key-uri "softkms:path=/etc/step-ca/scep/ra.key"
-```
-
-- `--challenge` with a random value nobody keeps: **never leave it out.** Once the webhook below
-  exists, step-ca asks the bridge and ignores this value. But whenever the provisioner has no
-  challenge webhook (before step 3 finishes, or while you replace a webhook), step-ca compares the
-  device's challenge with this value, and without one it would accept an *empty* challenge: any
-  client could get a certificate.
-
-- `--x509-template`: certificates carry the CRL's address. Without `crl.enabled`, leave it out.
-  On an existing provisioner: `step ca provisioner update intune --x509-template scep.tpl`; it
-  applies to certificates issued from then on.
-- `--x509-default-dur` and `--x509-max-dur`: device certificates last `$DEVICE_CERT_DAYS` days.
-  step-ca reads durations in hours at most (`8760h`, not `365d`), hence `* 24`. Intune doesn't
-  send the SCEP profile's validity period to a third-party CA: without these flags step-ca gives
-  its default, 24 hours, whatever the profile says. Keep the profile's period equal to this one,
-  so that its renewal threshold (a percentage of the period) means what it says: with 20 % and
-  7 days, devices renew about a day and a half before expiry, so a device offline longer than that
-  loses its certificate. To change the lifetime later (it applies to certificates
-  issued from then on):
-
-  ```bash
-  step ca provisioner update intune \
-    --x509-default-dur $((DEVICE_CERT_DAYS * 24))h \
-    --x509-max-dur $((DEVICE_CERT_DAYS * 24))h
-  ```
-
-- `--include-root`: GetCACert returns the root too, which Windows needs to match the root in its
-  SCEP profile.
-- `--encryption-algorithm-identifier 2`: AES-256-CBC. Windows rejects the default (DES).
-
-Add the two webhooks. The bridge's address is its Service name; with the release named
-`step-intune`:
+Add the provisioner, with its two webhooks. The bridge's address is its Service name; with the
+release named `step-intune`:
 
 ```bash
 BRIDGE=https://step-intune.$NAMESPACE.svc
-step ca provisioner webhook add intune intune-challenge \
-  --kind SCEPCHALLENGE --cert-type X509 --url $BRIDGE/validate
-step ca provisioner webhook add intune intune-notify \
-  --kind NOTIFYING --cert-type X509 --url $BRIDGE/notify
+jq --rawfile tpl scep.tpl \
+   --arg crt "$(openssl base64 -A -in ra.crt)" \
+   --arg dur "$((DEVICE_CERT_DAYS * 24))h" \
+   --arg bridge "$BRIDGE" \
+   '.provisioners += [{
+      type: "SCEP", name: "intune",
+      includeRoot: true, encryptionAlgorithmIdentifier: 2,
+      decrypterCertificate: $crt,
+      decrypterKey: "softkms:path=/etc/step-ca/scep/ra.key",
+      claims: {defaultTLSCertDuration: $dur, maxTLSCertDuration: $dur},
+      options: {
+        x509: {template: $tpl},
+        webhooks: [
+          {name: "intune-challenge", kind: "SCEPCHALLENGE", certType: "X509", url: ($bridge + "/validate")},
+          {name: "intune-notify", kind: "NOTIFYING", certType: "X509", url: ($bridge + "/notify")}
+        ]}}]' \
+   provisioners.json > provisioners.new && mv provisioners.new provisioners.json
 ```
 
-Each prints a different `Secret: <base64>`. Put both, with the Entra client secret, in the
-bridge's Secret. `read -rs` keeps them out of your shell history. With `terraform/entra`, create
-the client secret straight into `CLIENT_SECRET` instead (`--append` keeps the app's other secrets):
+- `decrypterKey`: the RA key, by its path in step-ca's pod, where the chart mounts it from Secrets
+  Manager. Only that path and the RA certificate (`decrypterCertificate`, base64) go into
+  `ca.json`; the chart refuses the key itself (`decrypterKeyPEM`).
+- The **challenge webhook** (`SCEPCHALLENGE`) has the bridge ask Intune whether each request's
+  challenge is genuine. The chart refuses a SCEP provisioner without one: step-ca would then
+  compare the device's challenge with a static `challenge`, a secret the chart also refuses, and
+  without one accept an *empty* challenge: any client could get a certificate.
+- The **notify webhook** (`NOTIFYING`) reports each issuance, or failure, back to Intune.
+- Neither webhook has a secret. step-ca doesn't read one from `ca.json` and signs its calls with an
+  empty key; the bridge recognizes step-ca by its client certificate instead (step 6).
+- `options.x509.template`: certificates carry the CRL's address. Without `crl.enabled`, leave it
+  out. A change applies to certificates issued from then on.
+- `claims`: device certificates last `$DEVICE_CERT_DAYS` days. step-ca reads durations in hours at
+  most (`8760h`, not `365d`), hence `* 24`. Intune doesn't send the SCEP profile's validity period
+  to a third-party CA: without these claims step-ca gives its default, 24 hours, whatever the
+  profile says. Keep the profile's period equal to this one, so that its renewal threshold (a
+  percentage of the period) means what it says: with 20 % and 7 days, devices renew about a day
+  and a half before expiry, so a device offline longer than that loses its certificate. A change
+  applies to certificates issued from then on.
+- `includeRoot`: GetCACert returns the root too, which Windows needs to match the root in its
+  SCEP profile.
+- `encryptionAlgorithmIdentifier: 2`: AES-256-CBC. Windows rejects the default (DES).
+
+The bridge's Secret holds only the Entra client secret. `read -rs` keeps it out of your shell
+history. With `terraform/entra`, create the client secret straight into `CLIENT_SECRET` instead
+(`--append` keeps the app's other secrets):
 
 ```bash
 CLIENT_SECRET=$(az ad app credential reset --append --display-name step-intune --years 1 \
@@ -324,17 +323,13 @@ CLIENT_SECRET=$(az ad app credential reset --append --display-name step-intune -
 
 ```bash
 read -rs CLIENT_SECRET     # the Entra app's client secret, unless created above
-read -rs VALIDATE_SECRET   # printed for intune-challenge
-read -rs NOTIFY_SECRET     # printed for intune-notify
 kubectl -n $NAMESPACE create secret generic step-intune-secrets \
-  --from-literal=INTUNE_CLIENT_SECRET="$CLIENT_SECRET" \
-  --from-literal=SCEP_VALIDATE_SECRET="$VALIDATE_SECRET" \
-  --from-literal=SCEP_NOTIFY_SECRET="$NOTIFY_SECRET"
-unset CLIENT_SECRET VALIDATE_SECRET NOTIFY_SECRET
+  --from-file=INTUNE_CLIENT_SECRET=<(printf %s "$CLIENT_SECRET")
+unset CLIENT_SECRET
 ```
 
-You can also keep these in Secrets Manager and sync them into the Secret with a tool such as External
-Secrets Operator; only the Secret's name and keys matter to the bridge's chart.
+You can also keep it in Secrets Manager and sync it into the Secret with a tool such as External
+Secrets Operator; only the Secret's name and key matter to the bridge's chart.
 
 ## 4. The bridge's TLS certificate
 
@@ -342,11 +337,11 @@ step-ca only calls webhooks over HTTPS, so the bridge needs a certificate for
 `step-intune.$NAMESPACE.svc` that step-ca trusts. step-issuer has cert-manager get it from step-ca
 and renew it.
 
-Create a provisioner for step-issuer that can only issue that name, for 90 days. Its certificate
+Add a provisioner for step-issuer that can only issue that name, for 90 days. Its certificate
 template fixes the name: whatever a request asks for, the certificate is for
 `step-intune.$NAMESPACE.svc` alone, and for server use only. Anyone who gets the provisioner's
-password can't get a certificate for another name, such as step-ca's own, which the bridge accepts
-as a client (step 6).
+password can't get a certificate for another name. (The CA's own names are denied to every
+provisioner anyway: [administration.md](administration.md#reserve-the-cas-names).)
 
 ```bash
 cat > step-issuer.tpl <<EOF
@@ -357,25 +352,102 @@ cat > step-issuer.tpl <<EOF
   "extKeyUsage": ["serverAuth"]
 }
 EOF
-step ca provisioner add step-issuer --type JWK --create \
-  --x509-template step-issuer.tpl --x509-default-dur 2160h --x509-max-dur 2160h
+openssl rand -hex 32 | tr -d '\n' > issuer.pass
+step crypto jwk create issuer.pub.json issuer.key.json --kty EC --curve P-256 --use sig \
+  --password-file issuer.pass
+jq --argjson key "$(cat issuer.pub.json)" \
+   --arg enc "$(step crypto jose format < issuer.key.json)" \
+   --rawfile tpl step-issuer.tpl \
+   '.provisioners += [{type: "JWK", name: "step-issuer", key: $key, encryptedKey: $enc,
+     claims: {defaultTLSCertDuration: "2160h", maxTLSCertDuration: "2160h"},
+     options: {x509: {template: $tpl}}}]' \
+   provisioners.json > provisioners.new && mv provisioners.new provisioners.json
+kubectl -n $NAMESPACE create secret generic step-issuer-password --from-file=password=issuer.pass
+KID=$(jq -r .kid issuer.pub.json)
+shred -u issuer.pass issuer.key.json
 ```
 
-A provisioner policy (`step ca policy provisioner ...`) would be the usual way to limit the names,
-but step-ca refuses it here: with a database, open-source step-ca supports only CA-wide policies
-(`operation not supported in standalone mode`), and a CA-wide allow list would also restrict the
-devices' certificates. The template fixes the names instead. The CA-wide policy denying step-ca's
-own names ([administration.md](administration.md#reserve-the-cas-names)) restricts nothing else.
+The password has no trailing newline, so `--from-file` keeps it exact. The issuer and the
+certificate are created in step 7, once step-ca serves the provisioner.
 
-`step` asks for the provisioner's password. Store it for step-issuer, and create the issuer:
+## 5. The revocation provisioner
+
+The revocation CronJob signs its revoke requests with a JWK provisioner of its own. Its certificate
+template always fails, so it can't issue a certificate: whoever gets its key and password can
+revoke the CA's certificates, never get one.
 
 ```bash
-read -rs ISSUER_PASSWORD
-kubectl -n $NAMESPACE create secret generic step-issuer-password \
-  --from-literal=password="$ISSUER_PASSWORD"
-unset ISSUER_PASSWORD
+openssl rand -hex 32 | tr -d '\n' > revoke.pass
+step crypto jwk create revoke.pub.json revoke.key.json --kty EC --curve P-256 --use sig \
+  --password-file revoke.pass
+step crypto jose format < revoke.key.json | tr -d '\n' > revoke.key
+jq --argjson key "$(cat revoke.pub.json)" --rawfile enc revoke.key \
+   '.provisioners += [{type: "JWK", name: "intune-revoke", key: $key, encryptedKey: $enc,
+     options: {x509: {template: "{{ fail \"intune-revoke only revokes certificates\" }}"}}}]' \
+   provisioners.json > provisioners.new && mv provisioners.new provisioners.json
+kubectl -n $NAMESPACE create secret generic step-intune-revoke \
+  --from-file=key=revoke.key --from-file=password=revoke.pass
+shred -u revoke.pass revoke.key revoke.key.json
+```
 
-KID=$(step ca provisioner list | jq -r '.[] | select(.name=="step-issuer") | .key.kid')
+`revoke.key` is the provisioner's private key, encrypted with the password: the provisioner's
+`encryptedKey`. The password has no trailing newline, so `--from-file` keeps it exact.
+
+The CronJob calls step-ca's main endpoint, e.g. `https://step-ca.$NAMESPACE.svc`: it must be one of
+the CA's `ca.dnsNames`, since the revoke token is for that address. Add it if it isn't (the chart
+denies it to every provisioner, like the CA's other names).
+
+## 6. Install the bridge
+
+Copy `helm/step-intune/env/production/values.example.yaml` to `helm/step-intune/env/production/values.yaml`
+(git-ignored) and set `intune.tenantId` and `intune.clientId`, `terraform/entra`'s outputs (and
+`image` when installing from a checkout, as for step-ca).
+
+The example turns on **mutual TLS** (`clientAuth`) and **unsigned webhook calls**
+(`webhook.allowUnsigned`): step-ca presents its own TLS certificate when it calls the webhooks, and
+the bridge answers `/validate` and `/notify` only to a certificate from step-ca's root (the step-ca
+chart's `step-ca-certs` ConfigMap) that carries one of `clientAuth.dnsNames`. Set those names to
+one of step-ca's `ca.dnsNames`. The names matter: the same root issues the enrolled devices'
+certificates, and without them each device's certificate would pass. Other clients get `403`, or
+fail the TLS handshake.
+
+That certificate is the only check: step-ca's calls carry no usable signature (step 3). It holds
+because no provisioner can get a certificate with step-ca's name (the chart denies those names,
+[administration.md](administration.md#reserve-the-cas-names)): only step-ca has one, which it
+issues to itself with the intermediate key in KMS. The bridge's chart refuses
+`webhook.allowUnsigned` without `clientAuth`, and the step-ca chart refuses a webhook with
+`disableTLSClientAuth`, which would stop step-ca from presenting its certificate.
+
+The webhooks only work once the bridge has its certificate (step 7), so enrollments can't succeed
+before then. Install the chart published with the release, like step-ca's
+(`oci://ghcr.io/<owner>/<repo>/charts/step-intune`), or from the checkout:
+
+```bash
+helm install step-intune helm/step-intune -n $NAMESPACE -f helm/step-intune/env/production/values.yaml
+```
+
+The example also turns on the revocation CronJob (`revoke`). Set `revoke.issuerName` to the
+intermediate's common name (`$CA_NAME Intermediate CA` from pki-setup.md; `step certificate inspect
+intermediate_ca.crt --format json | jq -r '.subject.common_name[0]'` prints it), and `revoke.stepca.url`
+to step-ca's address on one of its `ca.dnsNames`. Intune sends only the requests for that issuer,
+and the command refuses any other: step-ca would otherwise record the revocation of any serial
+number, even one it never issued. To turn the CronJob off, set `revoke.enabled: false`.
+
+## 7. Upgrade step-ca, then check
+
+Apply the three provisioners (after review, as any provisioner change). The upgrade restarts
+step-ca, which registers `/scep/intune` and starts the SCEP listener:
+
+```bash
+helm upgrade step-ca helm/step-ca -n $NAMESPACE --reset-then-reuse-values \
+  -f helm/step-ca/env/production/values.yaml -f provisioners.json
+kubectl -n $NAMESPACE rollout status deployment/step-ca
+step ca provisioner list | jq -r '.[].name'
+```
+
+Now create step-issuer's issuer and the bridge's certificate:
+
+```bash
 kubectl -n $NAMESPACE apply -f - <<EOF
 apiVersion: certmanager.step.sm/v1beta1
 kind: StepIssuer
@@ -407,79 +479,21 @@ spec:
     name: step-issuer
 EOF
 kubectl -n $NAMESPACE wait certificate/step-intune --for=condition=Ready --timeout=2m
-```
-
-`https://step-ca.$NAMESPACE.svc` must be one of the CA's `ca.dnsNames`; add it and upgrade the
-step-ca release if it isn't, and add it to the CA-wide policy too
-([administration.md](administration.md#reserve-the-cas-names)).
-
-cert-manager renews the certificate 30 days before it expires. The bridge checks its certificate
-files every minute and switches to the renewed pair without a restart; if the new pair fails to
-load, it logs an error and keeps the old one. It also logs a warning once the certificate is in
-the last tenth of its lifetime without having been renewed: alert on that warning, or on the
-expiry date in `step-intune-tls`.
-
-## 5. The revocation provisioner
-
-The revocation CronJob signs its revoke requests with a JWK provisioner of its own. Its certificate
-template always fails, so it can't issue a certificate: whoever gets its key and password can
-revoke the CA's certificates, never get one.
-
-```bash
-echo '{{ fail "intune-revoke only revokes certificates" }}' > revoke-deny.tpl
-openssl rand -hex 32 | tr -d '\n' > revoke.pass
-step ca provisioner add intune-revoke --type JWK --create \
-  --password-file revoke.pass --x509-template revoke-deny.tpl
-step ca provisioner list | jq -r '.[] | select(.name=="intune-revoke") | .encryptedKey' \
-  | tr -d '\n' > revoke.key
-kubectl -n $NAMESPACE create secret generic step-intune-revoke \
-  --from-file=key=revoke.key --from-file=password=revoke.pass
-shred -u revoke.pass revoke.key
-```
-
-`revoke.key` is the provisioner's private key, encrypted with the password: what step-ca's
-database stores. The password has no trailing newline, so `--from-file` keeps it exact. Check that
-the provisioner can't issue: `step ca certificate test.example.com test.crt test.key --provisioner
-intune-revoke` asks for its password and fails with `intune-revoke only revokes certificates` (or
-earlier, with a wrong password: the real one is gone with `revoke.pass`, which is fine).
-
-The CronJob calls step-ca's main endpoint, e.g. `https://step-ca.$NAMESPACE.svc`: it must be one of
-the CA's `ca.dnsNames`, since the revoke token is for that address (and, like every one of them,
-denied by the CA-wide policy: [administration.md](administration.md#reserve-the-cas-names)).
-
-## 6. Install the bridge
-
-Copy `helm/step-intune/env/production/values.example.yaml` to `helm/step-intune/env/production/values.yaml`
-(git-ignored) and set `intune.tenantId` and `intune.clientId`, `terraform/entra`'s outputs (and
-`image` when installing from a checkout, as for step-ca).
-
-The example also turns on **mutual TLS** (`clientAuth`): step-ca presents its own TLS certificate
-when it calls the webhooks, and the bridge answers `/validate` and `/notify` only to a certificate
-from step-ca's root (the step-ca chart's `step-ca-certs` ConfigMap) that carries one of
-`clientAuth.dnsNames`. Set those names to one of step-ca's `ca.dnsNames`. The names matter: the
-same root issues the enrolled devices' certificates, and without them each device's certificate
-would pass. Other clients get `403`, or fail the TLS handshake. It's a second check next to the
-webhook secrets, so a leaked webhook secret alone isn't enough to call the bridge. It holds only if
-no provisioner can issue a certificate with step-ca's name: reserve the CA's names
-([administration.md](administration.md#reserve-the-cas-names)). Don't create the
-webhooks with `--disable-tls-client-auth`, which stops step-ca from presenting its certificate. Install the chart
-published with the release, like step-ca's (`oci://ghcr.io/<owner>/<repo>/charts/step-intune`), or
-from the checkout:
-
-```bash
-helm install step-intune helm/step-intune -n $NAMESPACE -f helm/step-intune/env/production/values.yaml
 kubectl -n $NAMESPACE rollout status deployment/step-intune
 kubectl -n $NAMESPACE logs deployment/step-intune | grep starting
 ```
 
-The `starting` line shows `tls=true mtls=true`.
+The bridge's pods start once `step-intune-tls` exists. The `starting` line shows
+`tls=true mtls=true`. cert-manager renews the certificate 30 days before it expires. The bridge
+checks its certificate files every minute and switches to the renewed pair without a restart; if
+the new pair fails to load, it logs an error and keeps the old one. It also logs a warning once the
+certificate is in the last tenth of its lifetime without having been renewed: alert on that
+warning, or on the expiry date in `step-intune-tls`.
 
-The example also turns on the revocation CronJob (`revoke`). Set `revoke.issuerName` to the
-intermediate's common name (`$CA_NAME Intermediate CA` from pki-setup.md; `step certificate inspect
-intermediate_ca.crt --format json | jq -r '.subject.common_name[0]'` prints it), and `revoke.stepca.url`
-to step-ca's address on one of its `ca.dnsNames`. Intune sends only the requests for that issuer,
-and the command refuses any other: step-ca would otherwise record the revocation of any serial
-number, even one it never issued. Run the CronJob once without waiting for its schedule:
+Check that the revocation provisioner can't issue: `step ca certificate test.example.com test.crt
+test.key --provisioner intune-revoke` asks for its password and fails with
+`intune-revoke only revokes certificates` (or earlier, with a wrong password: the real one is gone
+with `revoke.pass`, which is fine). Run the CronJob once without waiting for its schedule:
 
 ```bash
 kubectl -n $NAMESPACE create job revoke-check --from=cronjob/step-intune-revoke
@@ -489,18 +503,7 @@ kubectl -n $NAMESPACE delete job revoke-check
 ```
 
 Its last line, `revocation run done requests=0 ...`, means it reached Intune and found nothing to
-do. To turn the CronJob off, set `revoke.enabled: false`.
-
-## 7. Restart step-ca
-
-step-ca registers `/scep/<provisioner>` only when it starts, and starts the SCEP listener only if a
-SCEP provisioner exists then. Until it restarts, the SCEP endpoint doesn't answer (or, if another
-SCEP provisioner already existed, answers `404` for this one):
-
-```bash
-kubectl -n $NAMESPACE rollout restart deployment/step-ca
-kubectl -n $NAMESPACE rollout status deployment/step-ca
-```
+do.
 
 Check the public endpoint:
 
@@ -516,7 +519,7 @@ curl -fsS "$CRL_URL" | openssl crl -inform DER -noout -text \
 ```
 
 The first lists the capabilities (`AES`, `SHA-256`, ...). The second shows the RA certificate,
-the intermediate and the root. The next three print `404`: the admin API isn't on this
+the intermediate and the root. The next three print `404`: nothing but SCEP and the CRL is on this
 endpoint, SCEP isn't served over plain HTTP, and the CRL isn't served over HTTPS. The last shows
 the CRL: issued by the intermediate, valid for `crl.cacheDuration` (24 hours by
 default), and with `$CRL_URL` as its Issuing Distribution Point.
@@ -538,7 +541,7 @@ In the Intune admin center, create for **Windows 10 and later**, and assign to t
    | Field | Value |
    | --- | --- |
    | Certificate type | Device |
-   | Subject name format | e.g. `CN={{DeviceName}}` |
+   | Subject name format | e.g. `CN={{DeviceName}}` or `CN={{AAD_Device_ID}}` |
    | Key storage provider | Enroll to TPM KSP, otherwise Software KSP |
    | Key usage | Digital signature and Key encipherment |
    | Key size | 2048 |
@@ -546,6 +549,11 @@ In the Intune admin center, create for **Windows 10 and later**, and assign to t
    | Root certificate | the root's Trusted certificate profile |
    | Extended key usage | e.g. Client Authentication |
    | SCEP server URLs | `https://pki.example.com/scep/intune` |
+
+The subject's common name must be a valid DNS name: step-ca refuses one with a space, an
+underscore or an apostrophe ([administration.md](administration.md#reserve-the-cas-names)). Windows
+device names qualify (letters, digits and hyphens), and so does the Entra device ID; a user's
+display name doesn't.
 
 There's no challenge to configure: Intune puts a fresh one in each request. Field-by-field details
 and the reasons behind them are in step-intune's
@@ -595,7 +603,7 @@ step ca revoke --reason "device retired" $SERIAL
 
 Without the certificate file, take the serial number from the device (`Cert:\LocalMachine\My`);
 Windows shows it in hexadecimal, and `step ca revoke` wants it in decimal. `step ca revoke` asks
-for a provisioner and its password: use the admin one ([administration.md](administration.md)). If
+for a provisioner and its password: use `ops` ([pki-setup.md](pki-setup.md#5-create-the-first-provisioner)). If
 Intune asks for the same revocation later, the CronJob reports it as done.
 
 Either way, step-ca publishes a new CRL at once (`generateOnRevoke`), and otherwise renews it
@@ -611,11 +619,10 @@ need a CRL signed by the root key, which this setup doesn't publish.
 
 | What | When | How |
 | --- | --- | --- |
-| RA key and certificate | Before `ra.crt` expires (1 year) | Repeat step 1, which stores the new key with `put-secret-value`. Restart step-ca, which mounts the new key only when it starts. Then run `step ca provisioner update intune --scep-decrypter-certificate-file ra.crt` (step-ca checks the certificate against the mounted key) and restart step-ca again. SCEP is unavailable between the first restart and the update. Devices get the new RA certificate from GetCACert. |
-| Bridge certificate | cert-manager renews it every 60 days | Nothing: the bridge reloads it within a minute or two (step 4). |
-| Webhook secrets | If exposed | Remove and re-add the webhooks (`step ca provisioner webhook remove intune intune-challenge`, then the `add` command from step 3; same for `intune-notify`), which prints new secrets. Update `step-intune-secrets` and restart the bridge. Enrollments fail meanwhile. The provisioner's random `--challenge` (step 3) is what keeps them from succeeding without Intune while the challenge webhook is gone: check it's set first (`step ca provisioner list` shows `"challenge"` redacted, not absent). |
+| RA key and certificate | Before `ra.crt` expires (1 year) | Repeat step 1, which stores the new key with `put-secret-value`. Then put the new certificate in the provisioner (`jq --arg crt "$(openssl base64 -A -in ra.crt)" '(.provisioners[] \| select(.name == "intune") \| .decrypterCertificate) = $crt' provisioners.json > provisioners.new && mv provisioners.new provisioners.json`) and upgrade step-ca as in step 7: its pods restart, mounting the new key with the new certificate. Devices get the new RA certificate from GetCACert. |
+| Bridge certificate | cert-manager renews it every 60 days | Nothing: the bridge reloads it within a minute or two (step 7). |
 | Entra client secret | Before it expires in Entra | Create a new one in Entra, update `step-intune-secrets`, restart the bridge. The revocation CronJob reads it at each run. Delete the old secret in Entra only once both work with the new one (bridge: an enrollment, or `intune notified` in its logs; CronJob: a run without `invalid_client`): a new secret can take a few minutes to be accepted everywhere, and is refused with `invalid_client` meanwhile. |
-| Revocation provisioner's key | If exposed | `step ca provisioner remove intune-revoke`, delete `step-intune-revoke`, and repeat step 5. The next run uses the new key. |
+| Revocation provisioner's key | If exposed | Remove `intune-revoke` from `provisioners.json`, delete `step-intune-revoke`, repeat step 5, and upgrade step-ca. The next run uses the new key. |
 
 Restarts are needed because step-ca and the bridge read these files and variables when they start;
 a changed secret alone doesn't restart them. The bridge's TLS certificate is the exception.
@@ -624,19 +631,19 @@ a changed secret alone doesn't restart them. The bridge's TLS certificate is the
 
 | Symptom | Likely cause |
 | --- | --- |
-| SCEP endpoint doesn't answer, or `404` on GetCACaps/GetCACert | step-ca wasn't restarted after adding the provisioner (step 7). |
+| SCEP endpoint doesn't answer, or `404` on GetCACaps/GetCACert | step-ca wasn't upgraded with the `intune` provisioner (step 7): `step ca provisioner list` doesn't show it. |
+| `helm upgrade` fails: `a SCEP provisioner needs a SCEPCHALLENGE webhook` | The `intune` provisioner lost its `intune-challenge` webhook (step 3). |
 | `helm upgrade` fails: `scep.raKey.secretsManager.secret is required` | Name the RA key's secret in the values, or leave the default, `step-ca/scep-ra-key` (step 2). |
 | step-ca pod stuck in `ContainerCreating`, event `FailedMount ... Failed fetching secret` | The RA key's secret doesn't exist or has no value, or the step-ca role can't read it: apply `terraform/step-ca` with `scep_enabled = true` and store the key (step 1). |
 | step-ca pod stuck in `ContainerCreating`, event `driver name secrets-store.csi.k8s.io not found` | The Secrets Store CSI Driver isn't installed (prerequisites). |
-| step-ca log: SCEP provisioner `failed creating decrypter` at startup | The secret holds another key than `ra.crt` (step 1). Fix it, then restart step-ca. |
-| `provisioner add` fails with `failed creating decrypter` | The RA key isn't mounted (SCEP off in the chart) or isn't the key of `ra.crt`. |
+| step-ca log: SCEP provisioner `failed creating decrypter` at startup | The secret holds another key than the provisioner's `decrypterCertificate`, or the RA key isn't mounted (`scep.enabled` off) (steps 1 to 3). Fix it, then restart step-ca. |
 | Bridge log: `discovery returned HTTP 401` | The Entra app lacks Graph `Application.Read.All`, or admin consent hasn't propagated. |
-| `kubectl get stepissuer` not Ready, step-issuer log: `error decrypting provisioner key with provided password` | `step-issuer-password` doesn't hold the exact password: a `--from-file` Secret keeps the file's trailing newline. Create it with `--from-literal` as in step 4. |
+| `kubectl get stepissuer` not Ready, step-issuer log: `error decrypting provisioner key with provided password` | `step-issuer-password` doesn't hold the exact password: a `--from-file` Secret keeps a trailing newline. Create it from a file without one, as in step 4. |
 | Certificate `step-intune` stays not Ready after fixing the issuer | cert-manager waits up to an hour before retrying a failed request. Delete the failed `CertificateRequest` (`kubectl -n $NAMESPACE get certificaterequest`) to retry now. |
 | step-ca log: webhook `x509: certificate signed by unknown authority` or name mismatch | The bridge's certificate isn't from this CA or isn't for `step-intune.<namespace>.svc` (step 4). |
-| Bridge log: `request without a verified client certificate`, or `client certificate "…" has none of the allowed DNS names`; enrollments fail | `clientAuth.dnsNames` doesn't hold one of step-ca's `ca.dnsNames`, or the webhooks were created with `--disable-tls-client-auth` (step 6). A client other than step-ca gets the same log: expected. |
+| Bridge log: `request without a verified client certificate`, or `client certificate "…" has none of the allowed DNS names`; enrollments fail | `clientAuth.dnsNames` doesn't hold one of step-ca's `ca.dnsNames` (step 6). A client other than step-ca gets the same log: expected. |
 | Device: "the signature of the certificate cannot be verified" | The RA certificate was signed by the root instead of the intermediate (step 1). |
-| Device: "The hash value is not correct" | The provisioner lacks `--include-root`. |
+| Device: "The hash value is not correct" | The provisioner lacks `includeRoot: true` (step 3). |
 | Revocation job: `requests=0` while Intune shows revocations pending | `revoke.issuerName` isn't exactly the intermediate's common name (step 6). |
 | Revocation job: step-ca answers `401` | `revoke.stepca.url` isn't on one of step-ca's `ca.dnsNames`, or `step-intune-revoke` doesn't hold `intune-revoke`'s current key (step 5). |
 | Revocation job: the provisioner key can't be decrypted | `password` in `step-intune-revoke` isn't the key's password; a trailing newline counts (step 5). |
