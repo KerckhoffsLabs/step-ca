@@ -64,6 +64,12 @@ database is the source of truth for provisioners and admins; the copy in `ca.jso
 **Which clients can get certificates depends only on the provisioners** an admin configures (JWK,
 ACME, OIDC, SCEP, ...). The chart doesn't assume any.
 
+One CA-wide policy sits on top of them: **no provisioner may issue a certificate for the CA's own
+names** (`ca.dnsNames`). Otherwise anyone holding a JWK or ACME provisioner could get a certificate
+that passes for step-ca, towards clients and towards the Intune bridge, which recognizes step-ca by
+its client certificate. An admin sets it after installation
+([administration.md](administration.md#reserve-the-cas-names)).
+
 ## Design rules
 
 Any change to the chart or the guides must keep these true. Breaking one is a defect even if

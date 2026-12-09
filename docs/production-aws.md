@@ -280,7 +280,9 @@ aws cloudtrail lookup-events --lookup-attributes AttributeKey=EventName,Attribut
 ```
 
 You should see `assumed-role/step-ca/...`, the intermediate key, and `ok`. CloudTrail can take a few
-minutes to show events. Then add named admins: see [administration.md](administration.md).
+minutes to show events. Then reserve the CA's names
+([administration.md](administration.md#reserve-the-cas-names)) and add named admins (the same
+page).
 
 ## Exposure: internal or internet-facing
 
@@ -294,7 +296,8 @@ Other clients may need the CA itself from the internet, for example ACME clients
 In that case:
 
 1. Change `service.beta.kubernetes.io/aws-load-balancer-scheme` to `internet-facing`.
-2. Add the public DNS name to `ca.dnsNames`.
+2. Add the public DNS name to `ca.dnsNames`, and to the CA-wide policy
+   ([administration.md](administration.md#reserve-the-cas-names)).
 3. Restrict who can connect, where you can, with
    `service.beta.kubernetes.io/load-balancer-source-ranges` or the NLB's security group.
 4. `helm upgrade`.

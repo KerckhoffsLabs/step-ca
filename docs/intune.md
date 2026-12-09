@@ -363,8 +363,9 @@ step ca provisioner add step-issuer --type JWK --create \
 
 A provisioner policy (`step ca policy provisioner ...`) would be the usual way to limit the names,
 but step-ca refuses it here: with a database, open-source step-ca supports only CA-wide policies
-(`operation not supported in standalone mode`), and a CA-wide one would also restrict the devices'
-certificates.
+(`operation not supported in standalone mode`), and a CA-wide allow list would also restrict the
+devices' certificates. The template fixes the names instead. The CA-wide policy denying step-ca's
+own names ([administration.md](administration.md#reserve-the-cas-names)) restricts nothing else.
 
 `step` asks for the provisioner's password. Store it for step-issuer, and create the issuer:
 
@@ -456,7 +457,9 @@ from step-ca's root (the step-ca chart's `step-ca-certs` ConfigMap) that carries
 `clientAuth.dnsNames`. Set those names to one of step-ca's `ca.dnsNames`. The names matter: the
 same root issues the enrolled devices' certificates, and without them each device's certificate
 would pass. Other clients get `403`, or fail the TLS handshake. It's a second check next to the
-webhook secrets, so a leaked webhook secret alone isn't enough to call the bridge. Don't create the
+webhook secrets, so a leaked webhook secret alone isn't enough to call the bridge. It holds only if
+no provisioner can issue a certificate with step-ca's name: reserve the CA's names
+([administration.md](administration.md#reserve-the-cas-names)). Don't create the
 webhooks with `--disable-tls-client-auth`, which stops step-ca from presenting its certificate. Install the chart
 published with the release, like step-ca's (`oci://ghcr.io/<owner>/<repo>/charts/step-intune`), or
 from the checkout:
