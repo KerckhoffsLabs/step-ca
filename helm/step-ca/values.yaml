@@ -12,6 +12,9 @@ image:
 
 imagePullSecrets: []
 
+# Keep 1 for now. Each replica loads provisioners and admins from the database only when it starts,
+# so a change made through one replica isn't seen by the others until they restart
+# (docs/architecture.md). With more than 1, a PodDisruptionBudget keeps one running during drains.
 replicaCount: 1
 
 ca:
@@ -141,3 +144,21 @@ podAnnotations: {}
 nodeSelector: {}
 tolerations: []
 affinity: {}
+
+# Created only when replicaCount is more than 1.
+podDisruptionBudget:
+  minAvailable: 1
+
+# Spreads the replicas across zones, then nodes, when the scheduler can (ScheduleAnyway: a cluster
+# with one zone or one node still runs them all). The chart adds a labelSelector for its own pods to
+# a constraint that has none. [] removes the spread.
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: ScheduleAnyway
+    # Counts only the pods of the same rollout, so the old ones don't skew where new ones go.
+    matchLabelKeys: [pod-template-hash]
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: ScheduleAnyway
+    matchLabelKeys: [pod-template-hash]

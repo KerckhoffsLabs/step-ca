@@ -1,0 +1,19 @@
+{{- if gt (int .Values.replicaCount) 1 }}
+{{- $min := .Values.podDisruptionBudget.minAvailable }}
+{{- if and (kindIs "float64" $min) (ge (int $min) (int .Values.replicaCount)) }}
+{{- fail (printf "podDisruptionBudget.minAvailable (%d) must be lower than replicaCount (%d): otherwise no pod may ever be evicted, and node drains block" (int $min) (int .Values.replicaCount)) }}
+{{- end }}
+# Keeps a step-ca running during node drains (node group upgrades, scale-in), so issuance, SCEP and
+# the CRL go on. With one replica a budget could only block drains, hence none.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "step-ca.fullname" . }}
+  labels:
+    {{- include "step-ca.labels" . | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "step-ca.selectorLabels" . | nindent 6 }}
+{{- end }}

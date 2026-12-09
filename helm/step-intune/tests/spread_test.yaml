@@ -1,0 +1,48 @@
+suite: topology spread
+templates:
+  - templates/deployment.yaml
+  - templates/configmap.yaml
+values:
+  - values/minimal.yaml
+tests:
+  - it: spreads replicas across zones and nodes, as a preference
+    template: templates/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.topologySpreadConstraints
+          value:
+            - maxSkew: 1
+              topologyKey: topology.kubernetes.io/zone
+              whenUnsatisfiable: ScheduleAnyway
+              matchLabelKeys: [pod-template-hash]
+              labelSelector:
+                matchLabels: {app.kubernetes.io/name: step-intune, app.kubernetes.io/instance: RELEASE-NAME}
+            - maxSkew: 1
+              topologyKey: kubernetes.io/hostname
+              whenUnsatisfiable: ScheduleAnyway
+              matchLabelKeys: [pod-template-hash]
+              labelSelector:
+                matchLabels: {app.kubernetes.io/name: step-intune, app.kubernetes.io/instance: RELEASE-NAME}
+
+  - it: keeps a spread constraint's own label selector
+    template: templates/deployment.yaml
+    set:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector: {matchLabels: {app: custom}}
+    asserts:
+      - equal:
+          path: spec.template.spec.topologySpreadConstraints
+          value:
+            - maxSkew: 1
+              topologyKey: kubernetes.io/hostname
+              whenUnsatisfiable: DoNotSchedule
+              labelSelector: {matchLabels: {app: custom}}
+
+  - it: drops the spread when given an empty list
+    template: templates/deployment.yaml
+    set: {topologySpreadConstraints: []}
+    asserts:
+      - notExists: {path: spec.template.spec.topologySpreadConstraints}
