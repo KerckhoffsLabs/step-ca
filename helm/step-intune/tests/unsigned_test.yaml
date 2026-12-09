@@ -1,0 +1,53 @@
+suite: unsigned webhook calls (step-ca provisioners in ca.json)
+templates:
+  - templates/configmap.yaml
+  - templates/deployment.yaml
+values:
+  - values/minimal.yaml
+tests:
+  - it: keeps signed webhooks by default
+    asserts:
+      - template: templates/configmap.yaml
+        notMatchRegex: {path: 'data["config.yaml"]', pattern: 'allow_unsigned'}
+      - template: templates/deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SCEP_VALIDATE_SECRET}
+          any: true
+      - template: templates/deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SCEP_NOTIFY_SECRET}
+          any: true
+
+  - it: writes allow_unsigned and drops the webhook secrets
+    set:
+      webhook.allowUnsigned: true
+      clientAuth.caConfigMap: step-ca-certs
+      clientAuth.dnsNames: [ca.example.test]
+    asserts:
+      - template: templates/configmap.yaml
+        matchRegex: {path: 'data["config.yaml"]', pattern: "webhook:\n  allow_unsigned: true\n"}
+      - template: templates/deployment.yaml
+        notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SCEP_VALIDATE_SECRET}
+          any: true
+      - template: templates/deployment.yaml
+        notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SCEP_NOTIFY_SECRET}
+          any: true
+      - template: templates/deployment.yaml
+        contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: INTUNE_CLIENT_SECRET}
+          any: true
+
+  # The failure is reported on the deployment, as in clientauth_test.yaml.
+  - it: refuses allowUnsigned without clientAuth
+    template: templates/deployment.yaml
+    set:
+      webhook.allowUnsigned: true
+    asserts:
+      - failedTemplate: {errorPattern: 'webhook.allowUnsigned needs clientAuth'}
