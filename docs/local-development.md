@@ -210,7 +210,7 @@ namespace exists. The differences:
 Skip step 5: the image is in Floci's ECR. Then, instead of steps 6 and 7, install step-ca from the
 repository root with the local values, which are the production values with local names, and the
 provisioners file from pki-setup.md step 5. As in production, install with one replica, so that two
-replicas don't race to create the tables in the empty database, then go to two:
+replicas don't race to create the tables in the empty database (two come below):
 
 ```bash
 helm install step-ca helm/step-ca -f helm/step-ca/env/local/values.yaml \
@@ -222,9 +222,6 @@ helm install step-ca helm/step-ca -f helm/step-ca/env/local/values.yaml \
   --set replicaCount=1
 kubectl rollout status deployment/step-ca
 kubectl logs deployment/step-ca | grep -E "Serving"
-helm upgrade step-ca helm/step-ca --reset-then-reuse-values \
-  -f helm/step-ca/env/local/values.yaml -f $PKI/provisioners.json --set replicaCount=2
-kubectl rollout status deployment/step-ca
 ```
 
 Keep the release name `step-ca` and the namespace `kerckhoffslabs`: the local values and the Intune
@@ -255,6 +252,16 @@ echo "$(dig +short @$FLOCI_IP $LB | head -1) ca.kerckhoffslabs.local" | sudo tee
 ```
 
 The addresses change with every new environment: [Cleanup](#cleanup) removes the line.
+
+Now go to two replicas, as in production. Do it after reading the load balancer's name: on Floci's
+cluster, a change in step-ca's pods clears that name from the Service (the load balancer and its
+addresses stay).
+
+```bash
+helm upgrade step-ca helm/step-ca --reset-then-reuse-values \
+  -f helm/step-ca/env/local/values.yaml -f $PKI/provisioners.json --set replicaCount=2
+kubectl rollout status deployment/step-ca
+```
 
 ## 7. Get a test certificate
 
@@ -688,7 +695,7 @@ keys in `floci_floci-data`, the cluster, the database and the registry in `floci
 | step-ca can't connect to the database: certificate verification fails | The `rds-ca-bundle` ConfigMap doesn't hold Floci's CA (step 6). |
 | Log: `password authentication failed` | The `step-ca-db` Secret doesn't hold the password of the database's `stepca` role. |
 | `helm install` fails: `provisioners` | The provisioners file is missing (`-f $PKI/provisioners.json`) or empty (pki-setup.md step 5). |
-| `kubectl get service step-ca` stays `<pending>`, but `aws elbv2 describe-load-balancers` lists its load balancer as `active` | The controller created it but didn't record its name on the Service (seen once on Floci). Have it reconcile again: `kubectl annotate service step-ca reconcile=$(date +%s) --overwrite`. |
+| `kubectl get service step-ca` stays `<pending>`, but `aws elbv2 describe-load-balancers` lists its load balancer as `active` | On Floci's cluster, a change in step-ca's pods (a new replica, a restart) clears the name the controller recorded on the Service. Have it reconcile again: `kubectl annotate service step-ca reconcile=$(date +%s) --overwrite`. |
 | step-ca log: `http: TLS handshake error from ...: EOF` every few seconds | The load balancer's TCP health checks, which open a connection and close it. Harmless; production's load balancer does the same. |
 | Pod in `CrashLoopBackOff`, log: `error connecting to PostgreSQL database` | The database is down (`aws rds describe-db-instances`). step-ca keeps restarting and recovers on its own once it's back, though Kubernetes waits longer between retries the longer the outage lasts. |
 
