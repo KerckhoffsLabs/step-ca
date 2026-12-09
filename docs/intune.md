@@ -410,7 +410,8 @@ kubectl -n $NAMESPACE wait certificate/step-intune --for=condition=Ready --timeo
 ```
 
 `https://step-ca.$NAMESPACE.svc` must be one of the CA's `ca.dnsNames`; add it and upgrade the
-step-ca release if it isn't.
+step-ca release if it isn't, and add it to the CA-wide policy too
+([administration.md](administration.md#reserve-the-cas-names)).
 
 cert-manager renews the certificate 30 days before it expires. The bridge checks its certificate
 files every minute and switches to the renewed pair without a restart; if the new pair fails to
@@ -443,7 +444,8 @@ intune-revoke` asks for its password and fails with `intune-revoke only revokes 
 earlier, with a wrong password: the real one is gone with `revoke.pass`, which is fine).
 
 The CronJob calls step-ca's main endpoint, e.g. `https://step-ca.$NAMESPACE.svc`: it must be one of
-the CA's `ca.dnsNames`, since the revoke token is for that address.
+the CA's `ca.dnsNames`, since the revoke token is for that address (and, like every one of them,
+denied by the CA-wide policy: [administration.md](administration.md#reserve-the-cas-names)).
 
 ## 6. Install the bridge
 

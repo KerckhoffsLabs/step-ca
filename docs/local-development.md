@@ -283,8 +283,8 @@ These are the local values' `ca.dnsNames`; `step` logs you in as the admin `step
 password:
 
 ```bash
-step ca policy authority x509 deny dns \
-  ca.kerckhoffslabs.local step-ca step-ca.kerckhoffslabs.svc
+step ca policy authority x509 deny dns ca.kerckhoffslabs.local step-ca \
+  step-ca.kerckhoffslabs.svc step-ca.kerckhoffslabs.svc.cluster.local
 step ca certificate step-ca.kerckhoffslabs.svc test.crt test.key --provisioner admin
 ```
 
