@@ -106,7 +106,7 @@ tests:
     asserts:
       - equal: {path: spec.parameters.usePodIdentity, value: "false"}
 
-  - it: restarts step-ca when the RA key's secret changes
+  - it: restarts step-ca when the RA key's secret reference changes
     template: templates/deployment.yaml
     set: {scep.enabled: true}
     asserts:
@@ -150,4 +150,4 @@ tests:
     template: templates/deployment.yaml
     set: {scep.enabled: true, scep.raKey.key: ../ra.key}
     asserts:
-      - failedTemplate: {}
+      - failedTemplate: {errorPattern: "at '/scep/raKey/key': '../ra.key' does not match pattern"}

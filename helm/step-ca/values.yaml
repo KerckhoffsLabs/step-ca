@@ -12,9 +12,10 @@ image:
 
 imagePullSecrets: []
 
-# Keep 1 for now. Each replica loads provisioners and admins from the database only when it starts,
-# so a change made through one replica isn't seen by the others until they restart
-# (docs/architecture.md). With more than 1, a PodDisruptionBudget keeps one running during drains.
+# Every replica reads the same ca.json, so replicas don't diverge; production runs 2
+# (env/production/values.example.yaml). On an empty database, install with 1 first: replicas
+# starting together race to create step-ca's tables. With more than 1, a PodDisruptionBudget keeps
+# one running during drains.
 replicaCount: 1
 
 ca:

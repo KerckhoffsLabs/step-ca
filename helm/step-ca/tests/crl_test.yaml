@@ -57,10 +57,10 @@ tests:
     template: templates/configmap-config.yaml
     set: {crl.enabled: true, crl.idpURL: "http://scep.example.test/crl", crl.cacheDuration: 1d, scep.enabled: true}
     asserts:
-      - failedTemplate: {}
+      - failedTemplate: {errorPattern: "at '/crl/cacheDuration': '1d' does not match pattern"}
 
   - it: rejects a CRL address that isn't a URL
     template: templates/configmap-config.yaml
     set: {crl.enabled: true, crl.idpURL: "scep.example.test/crl", scep.enabled: true}
     asserts:
-      - failedTemplate: {}
+      - failedTemplate: {errorPattern: "at '/crl/idpURL'"}

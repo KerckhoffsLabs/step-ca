@@ -1,6 +1,6 @@
 apiVersion: v2
 name: step-ca
-description: Smallstep step-ca with remote administration, AWS KMS keys and a PostgreSQL backend
+description: Smallstep step-ca configured as code (provisioners in the values), with AWS KMS keys and a PostgreSQL backend
 type: application
 version: 0.1.0
 appVersion: "0.30.2"
