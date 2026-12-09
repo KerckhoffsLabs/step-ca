@@ -1,5 +1,8 @@
 # step-ca's identity in AWS: a role its pods get through EKS Pod Identity, with no static keys.
 
+# Only for the cluster, namespace and ServiceAccount of the association below: EKS Pod Identity tags
+# each session with them. Without these conditions, anyone allowed to create a Pod Identity
+# association for this role, in any cluster of the account, could give it to their own pods.
 resource "aws_iam_role" "step_ca" {
   name = "step-ca"
   assume_role_policy = jsonencode({
@@ -8,6 +11,14 @@ resource "aws_iam_role" "step_ca" {
       Effect    = "Allow"
       Principal = { Service = "pods.eks.amazonaws.com" }
       Action    = ["sts:AssumeRole", "sts:TagSession"]
+      Condition = {
+        StringEquals = {
+          "aws:SourceAccount"                         = data.aws_caller_identity.current.account_id
+          "aws:RequestTag/eks-cluster-arn"            = data.aws_eks_cluster.this.arn
+          "aws:RequestTag/kubernetes-namespace"       = var.namespace
+          "aws:RequestTag/kubernetes-service-account" = var.service_account
+        }
+      }
     }]
   })
 }

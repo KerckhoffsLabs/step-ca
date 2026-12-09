@@ -7,6 +7,9 @@ key_spec_root         = "ECC_NIST_P256"
 key_spec_intermediate = "ECC_NIST_P256"
 # false for path B: an existing root outside KMS signs the intermediate.
 create_root_key = true
+# Who may sign with the CA keys besides step-ca: the role you run the ceremony, the intermediate's
+# renewal and the RA certificate with. The key policies deny signing to everyone else.
+ca_key_signer_arns = ["arn:aws:iam::123456789012:role/pki-admin"]
 # Leave false: enable the root key on the command line, for the ceremony and renewals only.
 root_key_enabled = false
 # Disaster recovery: ARNs of replicas of the intermediate key (production-aws.md).

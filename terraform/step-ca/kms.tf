@@ -8,6 +8,11 @@
 # Both key policies keep AWS's default statement (EnableIamPolicies), which lets IAM policies in
 # this account grant access to the key: that's what makes the step-ca role's policy work, and it
 # keeps the administrators' access. Without it a mistake could lock everyone out of the key.
+#
+# Signing, though, is denied to every principal but step-ca (intermediate only) and
+# ca_key_signer_arns, whatever their IAM policies say: an administrator or a CI role with kms:* on *
+# can still manage the keys, never sign a certificate with them. Only kms:Sign is denied, so a
+# wrong list can be fixed by anyone allowed to edit the policy.
 
 resource "aws_kms_key" "intermediate" {
   description              = "${var.ca_name} intermediate CA"
@@ -33,6 +38,16 @@ resource "aws_kms_key" "intermediate" {
         Principal = { AWS = aws_iam_role.step_ca.arn }
         Action    = ["kms:Sign", "kms:GetPublicKey"]
         Resource  = "*"
+      },
+      {
+        Sid       = "OnlyStepCaAndSignersSign"
+        Effect    = "Deny"
+        Principal = { AWS = "*" }
+        Action    = "kms:Sign"
+        Resource  = "*"
+        Condition = {
+          ArnNotLike = { "aws:PrincipalArn" = concat([aws_iam_role.step_ca.arn], var.ca_key_signer_arns) }
+        }
       },
     ]
   })
@@ -76,6 +91,16 @@ resource "aws_kms_key" "root" {
         Principal = { AWS = aws_iam_role.step_ca.arn }
         Action    = "kms:*"
         Resource  = "*"
+      },
+      {
+        Sid       = "OnlySignersSign"
+        Effect    = "Deny"
+        Principal = { AWS = "*" }
+        Action    = "kms:Sign"
+        Resource  = "*"
+        Condition = {
+          ArnNotLike = { "aws:PrincipalArn" = var.ca_key_signer_arns }
+        }
       },
     ]
   })
