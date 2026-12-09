@@ -46,6 +46,45 @@ SUBJECT   PROVISIONER   TYPE
 step      admin (JWK)   SUPER_ADMIN
 ```
 
+## Reserve the CA's names
+
+Without a policy, any provisioner that lets the requester choose the names (JWK, X5C, OIDC, ...)
+issues a certificate for the CA's own name, valid for both server and client authentication. (ACME
+first makes the requester prove control of the name.) Whoever
+holds such a provisioner's password could then pass for step-ca: to clients, and to the Intune
+bridge, which accepts webhook calls from a client certificate carrying step-ca's name
+([intune.md](intune.md#6-install-the-bridge)). Deny the CA's names for the whole CA, once, right
+after installation:
+
+```bash
+step ca policy authority x509 deny dns ca.internal.example.com
+```
+
+List every entry of `ca.dnsNames`: names with `deny dns`, IP addresses with `deny ip`. step-ca
+applies the policy at once and keeps it in the database. It doesn't affect step-ca's own TLS
+certificate, which step-ca issues to itself without the policy. When you add a name to
+`ca.dnsNames` (for example the public name of an internet-facing CA,
+[production-aws.md](production-aws.md#exposure-internal-or-internet-facing)), add it here too.
+
+Check that the name is refused:
+
+```bash
+step ca certificate ca.internal.example.com test.crt test.key --provisioner admin
+```
+
+```text
+The request was forbidden by the certificate authority: dns name "ca.internal.example.com" not allowed
+```
+
+Why for the whole CA: open-source step-ca with a database refuses policies on a single provisioner
+(`operation not supported in standalone mode`). A CA-wide policy that only denies these names
+restricts nothing else, devices' certificates included.
+
+What it doesn't cover: a wildcard certificate such as `*.internal.example.com`. step-ca's policies
+can't deny a literal wildcard name without an allow list, and TLS clients accept a wildcard
+certificate for the CA's name. The Intune bridge doesn't: it compares the names exactly. Like
+every other service's name, that one is guarded by who holds the provisioners.
+
 ## Replace the default admin
 
 `step` is a shared, generic login. Give each person their own admin instead, then remove `step`.

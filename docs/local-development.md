@@ -278,6 +278,18 @@ credentials, through the same calls step-ca makes against AWS in production. Flo
 CloudTrail events, so the production guide's CloudTrail check doesn't apply; Floci's own log shows
 the calls (`docker logs floci 2>&1 | grep "kms action"`).
 
+Reserve the CA's names, as in production ([administration.md](administration.md#reserve-the-cas-names)).
+These are the local values' `ca.dnsNames`; `step` logs you in as the admin `step` with the same
+password:
+
+```bash
+step ca policy authority x509 deny dns ca.kerckhoffslabs.local step-ca \
+  step-ca.kerckhoffslabs.svc step-ca.kerckhoffslabs.svc.cluster.local
+step ca certificate step-ca.kerckhoffslabs.svc test.crt test.key --provisioner admin
+```
+
+The second command is refused: `dns name "step-ca.kerckhoffslabs.svc" not allowed`.
+
 Next: [administration.md](administration.md) shows how to add admins and provisioners.
 
 ## SCEP with the Intune mock

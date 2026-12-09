@@ -363,8 +363,9 @@ step ca provisioner add step-issuer --type JWK --create \
 
 A provisioner policy (`step ca policy provisioner ...`) would be the usual way to limit the names,
 but step-ca refuses it here: with a database, open-source step-ca supports only CA-wide policies
-(`operation not supported in standalone mode`), and a CA-wide one would also restrict the devices'
-certificates.
+(`operation not supported in standalone mode`), and a CA-wide allow list would also restrict the
+devices' certificates. The template fixes the names instead. The CA-wide policy denying step-ca's
+own names ([administration.md](administration.md#reserve-the-cas-names)) restricts nothing else.
 
 `step` asks for the provisioner's password. Store it for step-issuer, and create the issuer:
 
@@ -409,7 +410,8 @@ kubectl -n $NAMESPACE wait certificate/step-intune --for=condition=Ready --timeo
 ```
 
 `https://step-ca.$NAMESPACE.svc` must be one of the CA's `ca.dnsNames`; add it and upgrade the
-step-ca release if it isn't.
+step-ca release if it isn't, and add it to the CA-wide policy too
+([administration.md](administration.md#reserve-the-cas-names)).
 
 cert-manager renews the certificate 30 days before it expires. The bridge checks its certificate
 files every minute and switches to the renewed pair without a restart; if the new pair fails to
@@ -442,7 +444,8 @@ intune-revoke` asks for its password and fails with `intune-revoke only revokes 
 earlier, with a wrong password: the real one is gone with `revoke.pass`, which is fine).
 
 The CronJob calls step-ca's main endpoint, e.g. `https://step-ca.$NAMESPACE.svc`: it must be one of
-the CA's `ca.dnsNames`, since the revoke token is for that address.
+the CA's `ca.dnsNames`, since the revoke token is for that address (and, like every one of them,
+denied by the CA-wide policy: [administration.md](administration.md#reserve-the-cas-names)).
 
 ## 6. Install the bridge
 
@@ -456,7 +459,9 @@ from step-ca's root (the step-ca chart's `step-ca-certs` ConfigMap) that carries
 `clientAuth.dnsNames`. Set those names to one of step-ca's `ca.dnsNames`. The names matter: the
 same root issues the enrolled devices' certificates, and without them each device's certificate
 would pass. Other clients get `403`, or fail the TLS handshake. It's a second check next to the
-webhook secrets, so a leaked webhook secret alone isn't enough to call the bridge. Don't create the
+webhook secrets, so a leaked webhook secret alone isn't enough to call the bridge. It holds only if
+no provisioner can issue a certificate with step-ca's name: reserve the CA's names
+([administration.md](administration.md#reserve-the-cas-names)). Don't create the
 webhooks with `--disable-tls-client-auth`, which stops step-ca from presenting its certificate. Install the chart
 published with the release, like step-ca's (`oci://ghcr.io/<owner>/<repo>/charts/step-intune`), or
 from the checkout:
