@@ -2,8 +2,8 @@
 
 The CA's configuration is code. Provisioners (which clients may get certificates, and how) are
 Helm values, rendered into `ca.json`, and step-ca runs with remote administration **off**: there's
-no admin API, no admin users, and no `step ca provisioner …` or `step ca admin …` against the
-running CA. To change a provisioner, change the values, have the change reviewed, and run
+no admin API, no admin users, and no `step ca provisioner add`/`update`/`remove` or
+`step ca admin …` against the running CA. To change a provisioner, change the values, have the change reviewed, and run
 `helm upgrade`. The upgrade restarts every step-ca replica, one at a time, on the same
 configuration, so no replica ever serves an old set of provisioners.
 
@@ -38,6 +38,10 @@ are git-ignored). It holds `{"provisioners": [...]}`, each entry a provisioner o
 documentation describes it for `ca.json`. JSON is valid YAML, so Helm reads it with `-f`; `jq`
 edits it. The first entry, `ops`, comes from [pki-setup.md](pki-setup.md#5-create-the-first-provisioner).
 
+The commands in this guide run in the directory that holds `provisioners.json` and the CA's
+certificates (`cd $PKI`, pki-setup.md's directory), with the variables of
+[production-aws.md](production-aws.md#prerequisites) set (`REPO`, `NAMESPACE`...).
+
 None of it is secret: a JWK provisioner's private key is encrypted with its password, which stays
 with whoever uses the provisioner. The chart refuses the settings that would put a secret in
 `ca.json` (a webhook `secret`, `bearerToken` or `basicAuth`, a static SCEP `challenge`), and step-ca
@@ -46,8 +50,8 @@ would ignore the webhook ones anyway.
 Apply a change, after review:
 
 ```bash
-helm upgrade step-ca helm/step-ca -n $NAMESPACE --reset-then-reuse-values \
-  -f helm/step-ca/env/production/values.yaml -f provisioners.json
+helm upgrade step-ca $REPO/helm/step-ca -n $NAMESPACE --reset-then-reuse-values \
+  -f $REPO/helm/step-ca/env/production/values.yaml -f provisioners.json
 kubectl -n $NAMESPACE rollout status deployment/step-ca
 step ca provisioner list | jq -r '.[].name'
 ```
@@ -178,43 +182,66 @@ guarded by who holds the provisioners.
 
 Up to chart versions with `bootstrapAdmin`, step-ca ran with remote administration on: provisioners
 and admins lived in the database, and each replica read them only when it started. The chart now
-refuses `bootstrapAdmin` (`bootstrapAdmin was replaced by provisioners`). To move an existing CA:
+refuses `bootstrapAdmin` (`bootstrapAdmin was replaced by provisioners`). To move an existing CA,
+with the variables of [production-aws.md](production-aws.md#prerequisites) set:
 
-1. **Export the provisioners.** The list is public, so no admin login is needed:
+1. **Export the provisioners**, except SCEP ones. The list is public, so no admin login is needed:
 
    ```bash
-   step ca provisioner list | jq '{provisioners: .}' > provisioners.json
+   cd $PKI
+   step ca provisioner list \
+     | jq '{provisioners: [.[] | select(.type != "SCEP")]}' > provisioners.json
    ```
 
-   The output carries no database-only fields, so the objects work as they are in `ca.json`.
-   `admin`, the provisioner the chart created at installation, stays: it's a JWK provisioner, with
-   the same password, and it's what the other guides call `ops` (a new CA's first provisioner,
+   These objects work as they are in `ca.json`. `admin`, the provisioner the chart created at
+   installation, stays: it's a JWK provisioner, with the same password, and it's what the other
+   guides call `ops` (a new CA's first provisioner,
    [pki-setup.md](pki-setup.md#5-create-the-first-provisioner)). Without remote administration it
    no longer administers anything; it still issues and revokes certificates, by hand, for example.
-   step-ca never exports a webhook's secret; the next step replaces it.
+
+   SCEP provisioners don't export: step-ca replaces their challenge, RA certificate and RA key
+   fields with `*** REDACTED ***`. Rebuild each one instead. For Intune, add `intune` back with the
+   command of [intune.md](intune.md#3-scep-provisioner-and-webhooks) step 3, in `$PKI`, with the
+   `ra.crt` already in use and the same `scep.tpl` (`step ca provisioner list` shows its current
+   template, under `options.x509.template`). The rebuilt provisioner has no static challenge and no
+   webhook secrets: the chart refuses both, and step-ca doesn't read the secrets from `ca.json`.
 
    A CA-wide policy you set with `step ca policy authority` stays behind in the database. The
    chart now denies `ca.dnsNames` by itself; carry any other rule into the `policy` value
    (`step ca policy authority view` shows IP entries as `ips`; in `ca.json` the key is `ip`).
 
-2. **Switch the Intune bridge to unsigned webhook calls**, if you run it: in its values, set
-   `webhook.allowUnsigned: true` (it needs `clientAuth`, which [intune.md](intune.md#6-install-the-bridge)
-   already sets), and upgrade it. From then on it no longer accepts the old signatures, so
-   enrollments fail until the next step is done: run them back to back.
+2. **Check the result** while the old setup still runs. `helm template` renders the chart with the
+   values of the next step, and stops with an explanation if it refuses a provisioner:
+
+   ```bash
+   helm template step-ca $REPO/helm/step-ca -n $NAMESPACE \
+     -f $REPO/helm/step-ca/env/production/values.yaml -f $PKI/provisioners.json \
+     --set-file certificates.root=$PKI/root_ca.crt \
+     --set-file certificates.intermediate=$PKI/intermediate_ca.crt \
+     --set kms.intermediateKey="$INT_KEY_URI" > /dev/null && echo OK
+   ```
 
 3. **Upgrade step-ca** without `bootstrapAdmin`, with the provisioners file.
    `--reset-then-reuse-values` would carry the old `bootstrapAdmin` value along, so pass every
    value again, as at installation ([production-aws.md](production-aws.md#6-install-step-ca)):
 
    ```bash
-   helm upgrade step-ca helm/step-ca -n $NAMESPACE --reset-values \
-     -f helm/step-ca/env/production/values.yaml -f provisioners.json \
+   helm upgrade step-ca $REPO/helm/step-ca -n $NAMESPACE --reset-values \
+     -f $REPO/helm/step-ca/env/production/values.yaml -f $PKI/provisioners.json \
      --set-file certificates.root=$PKI/root_ca.crt \
      --set-file certificates.intermediate=$PKI/intermediate_ca.crt \
      --set kms.intermediateKey="$INT_KEY_URI"
+   kubectl -n $NAMESPACE rollout status deployment/step-ca
    ```
 
-4. **Check:** `step ca provisioner list` shows the same provisioners; a device enrolls; the
+   From then on step-ca sends its webhook calls unsigned, which the bridge still refuses:
+   enrollments fail until the next step is done. Run the two back to back.
+
+4. **Switch the Intune bridge to unsigned webhook calls**, if you run it: in its values, set
+   `webhook.allowUnsigned: true` (it needs `clientAuth`, which
+   [intune.md](intune.md#6-install-the-bridge) already sets), and upgrade it.
+
+5. **Check:** `step ca provisioner list` shows the same provisioners; a device enrolls; the
    revocation CronJob's next run succeeds; step-issuer renews the bridge's certificate. Certificates
    issued before the migration renew and revoke as before: step-ca finds their provisioner by name
    and key in `ca.json` just as it did in the database.
@@ -227,13 +254,20 @@ refuses `bootstrapAdmin` (`bootstrapAdmin was replaced by provisioners`). To mov
    binding (EAB) keys are managed through the admin API, which is now off: an ACME provisioner that
    requires them can't take new accounts. Check that an ACME client renews.
 
-5. **Then** remove the two webhook secrets from the bridge's Secret (they're no longer read), and
-   move to two replicas (`replicaCount: 2`).
+6. **Then** remove the two webhook secrets from the bridge's Secret: they're no longer read.
 
-**Rollback:** `helm rollback` step-ca, and the bridge with `webhook.allowUnsigned: false`. step-ca
-then reads the provisioners and admins from the database again, as they were before the
-migration: changes made in `provisioners.json` since aren't there. This needs the webhook secrets
-still in the bridge's Secret, which is why step 5 comes last.
+   ```bash
+   kubectl -n $NAMESPACE patch secret step-intune-secrets --type=json -p \
+     '[{"op":"remove","path":"/data/SCEP_VALIDATE_SECRET"},{"op":"remove","path":"/data/SCEP_NOTIFY_SECRET"}]'
+   ```
+
+   If your values don't set `replicaCount: 2` yet (the production example does), move to two
+   replicas now, with a `helm upgrade`.
+
+**Rollback:** set the bridge back to `webhook.allowUnsigned: false` and upgrade it, then
+`helm rollback` step-ca. step-ca then reads the provisioners and admins from the database again, as
+they were before the migration: changes made in `provisioners.json` since aren't there. This needs
+the webhook secrets still in the bridge's Secret, which is why step 6 comes last.
 
 ## Where this state lives
 
