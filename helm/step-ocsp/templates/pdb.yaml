@@ -1,0 +1,20 @@
+{{- if gt (int .Values.replicaCount) 1 }}
+{{- $min := .Values.podDisruptionBudget.minAvailable }}
+{{- /* A number from a values file is a float64, from --set an int64: compare anything but a
+percentage, and refuse 100%. */ -}}
+{{- if or (and (not (kindIs "string" $min)) (ge (int $min) (int .Values.replicaCount))) (eq (toString $min) "100%") }}
+{{- fail (printf "podDisruptionBudget.minAvailable (%v) must be lower than replicaCount (%d): otherwise no pod may ever be evicted, and node drains block" $min (int .Values.replicaCount)) }}
+{{- end }}
+# Keeps a responder running during node drains, so OCSP clients keep getting answers.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "step-ocsp.fullname" . }}
+  labels:
+    {{- include "step-ocsp.labels" . | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "step-ocsp.selectorLabels" . | nindent 6 }}
+{{- end }}

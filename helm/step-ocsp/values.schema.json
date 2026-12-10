@@ -1,0 +1,98 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "required": ["image", "db", "kms", "certificates", "ingress"],
+  "properties": {
+    "image": {
+      "type": "object",
+      "required": ["repository"],
+      "properties": {
+        "repository": {"type": "string", "minLength": 1},
+        "tag": {"type": "string"}
+      }
+    },
+    "replicaCount": {"type": "integer", "minimum": 1},
+    "serviceAccount": {
+      "type": "object",
+      "properties": {
+        "create": {"type": "boolean"},
+        "name": {"type": "string", "minLength": 1},
+        "annotations": {"type": "object"}
+      }
+    },
+    "db": {
+      "type": "object",
+      "properties": {
+        "host": {"type": "string"},
+        "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "database": {"type": "string", "minLength": 1},
+        "user": {"type": "string", "minLength": 1},
+        "sslMode": {"type": "string", "enum": ["disable", "allow", "prefer", "require", "verify-ca", "verify-full"]},
+        "sslRootCert": {
+          "type": "object",
+          "properties": {
+            "configMap": {"type": "string"},
+            "key": {"type": "string", "minLength": 1},
+            "systemRoots": {"type": "boolean"}
+          }
+        },
+        "existingSecret": {"type": "string"},
+        "passwordKey": {"type": "string", "minLength": 1},
+        "maxConns": {"type": "integer", "minimum": 1, "maximum": 100},
+        "queryTimeout": {"type": "string", "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"}
+      }
+    },
+    "kms": {
+      "type": "object",
+      "properties": {
+        "uri": {"type": "string"},
+        "key": {"type": "string"}
+      }
+    },
+    "certificates": {
+      "type": "object",
+      "properties": {
+        "responder": {"type": "string"},
+        "issuer": {"type": "string"}
+      }
+    },
+    "response": {
+      "type": "object",
+      "properties": {
+        "validity": {"type": "string", "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"}
+      }
+    },
+    "shutdownDelay": {"type": "string", "pattern": "^([0-9]|[1-5][0-9]|60)s$"},
+    "terminationGracePeriodSeconds": {"type": "integer", "minimum": 0},
+    "logging": {
+      "type": "object",
+      "properties": {
+        "format": {"type": "string", "enum": ["json", "text"]},
+        "level": {"type": "string", "enum": ["debug", "info", "warn", "error"]}
+      }
+    },
+    "service": {
+      "type": "object",
+      "properties": {
+        "type": {"type": "string", "enum": ["ClusterIP", "NodePort"]},
+        "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "healthNodePort": {"type": ["integer", "null"], "minimum": 30000, "maximum": 32767}
+      }
+    },
+    "ingress": {
+      "type": "object",
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "host": {"type": "string"},
+        "className": {"type": "string", "minLength": 1},
+        "groupName": {"type": "string"},
+        "targetType": {"type": "string", "enum": ["ip", "instance"]},
+        "annotations": {"type": "object"}
+      }
+    },
+    "podDisruptionBudget": {
+      "type": "object",
+      "properties": {"minAvailable": {"type": ["integer", "string"]}}
+    }
+  }
+}

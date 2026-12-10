@@ -1,0 +1,38 @@
+{{- if .Values.ingress.enabled }}
+{{- include "step-ocsp.validate" . }}
+{{- $fullname := include "step-ocsp.fullname" . }}
+{{- /* Joins step-ca's load balancer (its group) with a rule for /ocsp on port 80. Only this
+Ingress's own target-group settings: the group-wide ones (scheme, inbound-cidrs...) are step-ca's,
+repeated in ingress.annotations. The health check is /readyz on the health port, so a draining
+pod, or one whose database doesn't answer, leaves the target group. */}}
+{{- $healthPort := ternary .Values.service.healthNodePort 8081 (eq .Values.ingress.targetType "instance") }}
+{{- $own := dict
+  "alb.ingress.kubernetes.io/group.name" .Values.ingress.groupName
+  "alb.ingress.kubernetes.io/listen-ports" "[{\"HTTP\":80}]"
+  "alb.ingress.kubernetes.io/target-type" .Values.ingress.targetType
+  "alb.ingress.kubernetes.io/healthcheck-path" "/readyz"
+  "alb.ingress.kubernetes.io/healthcheck-port" (toString (int $healthPort))
+}}
+# OCSP, over plain HTTP only: OCSP addresses are http://. GET /ocsp/{base64} needs the Prefix.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $fullname }}
+  labels:
+    {{- include "step-ocsp.labels" . | nindent 4 }}
+  annotations:
+    {{- toYaml (merge $own .Values.ingress.annotations) | nindent 4 }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  rules:
+    - host: {{ .Values.ingress.host }}
+      http:
+        paths:
+          - path: /ocsp
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $fullname }}
+                port:
+                  name: http
+{{- end }}

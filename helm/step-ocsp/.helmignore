@@ -1,0 +1,2 @@
+# Each stage's values (env/<stage>/) are passed with -f, not packaged with the chart.
+env/

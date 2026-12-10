@@ -1,0 +1,33 @@
+suite: disruption budget
+templates:
+  - templates/pdb.yaml
+values:
+  - values/minimal.yaml
+tests:
+  - it: has no disruption budget with one replica
+    asserts: [{hasDocuments: {count: 0}}]
+
+  - it: keeps one responder up with two replicas
+    set: {replicaCount: 2}
+    asserts:
+      - isKind: {of: PodDisruptionBudget}
+      - equal: {path: spec.minAvailable, value: 1}
+      - equal:
+          path: spec.selector
+          value:
+            matchLabels: {app.kubernetes.io/name: step-ocsp, app.kubernetes.io/instance: RELEASE-NAME}
+
+  - it: refuses a budget that would block every drain
+    set: {replicaCount: 2, podDisruptionBudget.minAvailable: 2}
+    asserts:
+      - failedTemplate: {errorPattern: 'podDisruptionBudget.minAvailable \(2\) must be lower than replicaCount \(2\)'}
+
+  - it: accepts a percentage, which it can't compare
+    set: {replicaCount: 2, podDisruptionBudget.minAvailable: "50%"}
+    asserts:
+      - equal: {path: spec.minAvailable, value: "50%"}
+
+  - it: refuses 100%, which also blocks every drain
+    set: {replicaCount: 2, podDisruptionBudget.minAvailable: "100%"}
+    asserts:
+      - failedTemplate: {errorPattern: 'podDisruptionBudget.minAvailable \(100%\) must be lower'}

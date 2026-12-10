@@ -1,0 +1,98 @@
+suite: deployment
+templates:
+  - templates/deployment.yaml
+  - templates/configmap.yaml
+values:
+  - values/minimal.yaml
+tests:
+  - it: reads the database password from the Secret, never inline
+    template: templates/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - {name: STEP_OCSP_DB_PASSWORD, valueFrom: {secretKeyRef: {name: step-ocsp-db, key: password}}}
+
+  - it: uses another Secret and key
+    template: templates/deployment.yaml
+    set: {db.existingSecret: pg, db.passwordKey: pw}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: STEP_OCSP_DB_PASSWORD, valueFrom: {secretKeyRef: {name: pg, key: pw}}}
+
+  - it: runs step-ocsp's run command on the mounted config
+    template: templates/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value: [run, --config, /etc/step-ocsp/config.yaml]
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value: [{name: config, mountPath: /etc/step-ocsp, readOnly: true}]
+      - equal:
+          path: spec.template.spec.volumes
+          value: [{name: config, configMap: {name: RELEASE-NAME-step-ocsp}}]
+
+  - it: mounts the database CA where sslrootcert points
+    template: templates/deployment.yaml
+    set: {db.sslMode: verify-full, db.sslRootCert.configMap: rds-ca-bundle}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: db-ca, mountPath: /etc/step-ocsp/db-ca, readOnly: true}
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: db-ca, configMap: {name: rds-ca-bundle}}
+
+  - it: exposes the OCSP and health ports
+    template: templates/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].ports
+          value:
+            - {name: http, containerPort: 8080, protocol: TCP}
+            - {name: health, containerPort: 8081, protocol: TCP}
+
+  - it: probes liveness on /healthz and readiness on /readyz, on the health port
+    template: templates/deployment.yaml
+    asserts:
+      - equal: {path: 'spec.template.spec.containers[0].livenessProbe.httpGet', value: {path: /healthz, port: health}}
+      - equal: {path: 'spec.template.spec.containers[0].readinessProbe.httpGet', value: {path: /readyz, port: health}}
+
+  - it: runs as non-root with a read-only filesystem and no API token
+    template: templates/deployment.yaml
+    asserts:
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+      - equal: {path: spec.template.spec.securityContext.runAsNonRoot, value: true}
+      - equal: {path: spec.template.spec.securityContext.runAsUser, value: 65532}
+      - equal: {path: spec.template.spec.securityContext.seccompProfile.type, value: RuntimeDefault}
+      - equal: {path: 'spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem', value: true}
+      - equal: {path: 'spec.template.spec.containers[0].securityContext.allowPrivilegeEscalation', value: false}
+      - equal: {path: 'spec.template.spec.containers[0].securityContext.capabilities.drop', value: [ALL]}
+
+  - it: runs as the ServiceAccount that EKS Pod Identity is associated with
+    template: templates/deployment.yaml
+    asserts:
+      - equal: {path: spec.template.spec.serviceAccountName, value: step-ocsp}
+
+  - it: gives the pods time to drain
+    template: templates/deployment.yaml
+    asserts:
+      - equal: {path: spec.template.spec.terminationGracePeriodSeconds, value: 30}
+
+  - it: takes another grace period
+    template: templates/deployment.yaml
+    set: {terminationGracePeriodSeconds: 45}
+    asserts:
+      - equal: {path: spec.template.spec.terminationGracePeriodSeconds, value: 45}
+
+  - it: rolls the pods when the config or a certificate changes
+    template: templates/deployment.yaml
+    asserts:
+      - exists: {path: 'spec.template.metadata.annotations["checksum/config"]'}
+
+  - it: uses the image tag
+    template: templates/deployment.yaml
+    asserts:
+      - equal: {path: 'spec.template.spec.containers[0].image', value: 'ghcr.io/OWNER/REPO/step-ocsp:1.0.0'}

@@ -1,0 +1,22 @@
+suite: service
+templates:
+  - templates/service.yaml
+values:
+  - values/minimal.yaml
+tests:
+  - it: is internal, port 80 to the OCSP port; the load balancer reaches it through the Ingress
+    asserts:
+      - equal: {path: spec.type, value: ClusterIP}
+      - equal:
+          path: spec.ports
+          value:
+            - {name: http, port: 80, targetPort: http, protocol: TCP}
+            - {name: health, port: 8081, targetPort: health, protocol: TCP}
+
+  - it: is a NodePort, with a fixed one for the health port, for instance targets
+    set: {service.type: NodePort, service.healthNodePort: 30081}
+    asserts:
+      - equal: {path: spec.type, value: NodePort}
+      - contains:
+          path: spec.ports
+          content: {name: health, port: 8081, targetPort: health, protocol: TCP, nodePort: 30081}

@@ -1,0 +1,141 @@
+# Default values for step-ocsp, the OCSP responder for step-ca. See docs/ocsp.md.
+# Required values have no default; `helm install` fails with a message naming any that are missing.
+#
+# step-ocsp answers OCSP requests at http://<ingress.host>/ocsp, on the PKI's Application Load
+# Balancer (the one step-ca's chart creates for /scep and /crl). It reads the certificates' status
+# from step-ca's database, read-only, and signs each response with its own key, in KMS.
+
+nameOverride: ""
+fullnameOverride: ""
+
+image:
+  repository: ghcr.io/OWNER/REPO/step-ocsp
+  # Required. A tag published by this repository's CD workflow (the release version without "v").
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# The responder keeps no state; use 2 or more in production.
+replicaCount: 1
+
+# The pods' AWS role comes from EKS Pod Identity, associated by Terraform with this ServiceAccount
+# name in the release's namespace: keep it equal to Terraform's ocsp_service_account. No annotation
+# is needed (for IRSA instead: eks.amazonaws.com/role-arn).
+serviceAccount:
+  create: true
+  name: step-ocsp
+  annotations: {}
+
+# step-ca's PostgreSQL database, read with the stepocsp role (SELECT on two tables only).
+db:
+  # Required. The database's host name: Terraform's RDS endpoint, as in step-ca's db.host.
+  host: ""
+  port: 5432
+  database: stepca
+  user: stepocsp
+  # disable, require, verify-ca or verify-full. Use verify-full in production.
+  sslMode: require
+  # CA bundle that signed the database server certificate, mounted at /etc/step-ocsp/db-ca/<key>.
+  # Required with verify-ca/verify-full, unless the certificate chains to a public CA in the image's
+  # trust store (systemRoots: true).
+  sslRootCert:
+    configMap: ""
+    key: ca.pem
+    systemRoots: false
+  # Existing Secret holding the stepocsp role's password (Terraform's db_stepocsp_secret_arn),
+  # passed to step-ocsp as STEP_OCSP_DB_PASSWORD.
+  existingSecret: step-ocsp-db
+  passwordKey: password
+  # Connection pool size, 1 to 100.
+  maxConns: 4
+  # Per lookup; on expiry the response is tryLater.
+  queryTimeout: 2s
+
+kms:
+  # Required. The KMS, e.g. awskms:region=eu-west-1.
+  uri: ""
+  # Required. The OCSP responder's key: Terraform's output ocsp_key_uri (awskms:key-id=...).
+  key: ""
+
+# Required. PEM certificates, e.g. --set-file certificates.responder=responder.crt.
+certificates:
+  # The responder's certificate (EKU OCSPSigning), issued by the intermediate for kms.key's key.
+  responder: ""
+  # The intermediate CA whose certificates step-ocsp answers for.
+  issuer: ""
+
+response:
+  # nextUpdate minus thisUpdate, between 1m and 24h (a Go duration). Renew the responder certificate
+  # more than this before it expires.
+  validity: 15m
+
+# On SIGTERM step-ocsp fails /readyz for this long, so the load balancer stops sending to the pod,
+# then drains for up to 10s. 0s to 60s, in seconds. shutdownDelay + 10s must fit in
+# terminationGracePeriodSeconds, or the chart refuses to render.
+shutdownDelay: 10s
+terminationGracePeriodSeconds: 30
+
+logging:
+  format: json
+  level: info
+
+service:
+  # ClusterIP for ip targets; NodePort for instance targets (ingress.targetType).
+  type: ClusterIP
+  port: 80
+  # With instance targets only: the fixed NodePort of the health port, which the load balancer
+  # health-checks (30000-32767).
+  healthNodePort: null
+
+# The route at http://<host>/ocsp, plain HTTP on port 80 (OCSP clients don't use HTTPS), on step-ca's
+# Application Load Balancer.
+ingress:
+  enabled: true
+  # Required with enabled. The PKI's public hostname, step-ca's ingress.host, e.g. pki.example.com.
+  host: ""
+  className: alb
+  # Required with enabled. The load balancer's group: step-ca's chart names it after its release's
+  # full name, e.g. step-ca (the release name when it contains "step-ca").
+  groupName: ""
+  # ip: the load balancer sends to the pods. instance: to the node, through the Service's NodePorts
+  # (needs service.type NodePort and service.healthNodePort), where it can't reach pods, as on Floci.
+  targetType: ip
+  # Added to the Ingress. Settings shared across the group must match step-ca's Ingress: the
+  # scheme (alb.ingress.kubernetes.io/scheme) and, on port 80, alb.ingress.kubernetes.io/inbound-cidrs.
+  # step-ocsp signs every request: restrict the clients with inbound-cidrs where you can. Never
+  # alb.ingress.kubernetes.io/ssl-redirect: it would redirect port 80 to HTTPS.
+  annotations: {}
+
+# Created only when replicaCount is more than 1.
+podDisruptionBudget:
+  minAvailable: 1
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 32Mi
+    # Local disk: the container's logs.
+    ephemeral-storage: 64Mi
+  limits:
+    memory: 128Mi
+    ephemeral-storage: 256Mi
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+# Spreads the replicas across zones, then nodes, when the scheduler can (ScheduleAnyway: a cluster
+# with one zone or one node still runs them all). The chart adds a labelSelector for its own pods to
+# a constraint that has none. [] removes the spread.
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: ScheduleAnyway
+    # Counts only the pods of the same rollout, so the old ones don't skew where new ones go.
+    matchLabelKeys: [pod-template-hash]
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: ScheduleAnyway
+    matchLabelKeys: [pod-template-hash]

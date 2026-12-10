@@ -1,0 +1,82 @@
+suite: ingress
+templates:
+  - templates/ingress.yaml
+values:
+  - values/minimal.yaml
+tests:
+  - it: TestIngress_OwnListenPort80
+    asserts:
+      - equal: {path: 'metadata.annotations["alb.ingress.kubernetes.io/listen-ports"]', value: '[{"HTTP":80}]'}
+
+  - it: routes /ocsp (Prefix, for GET /ocsp/{base64}) to the Service
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: Ingress}
+      - equal: {path: metadata.name, value: RELEASE-NAME-step-ocsp}
+      - equal: {path: spec.ingressClassName, value: alb}
+      - equal:
+          path: spec.rules
+          value:
+            - host: pki.example.test
+              http:
+                paths:
+                  - path: /ocsp
+                    pathType: Prefix
+                    backend: {service: {name: RELEASE-NAME-step-ocsp, port: {name: http}}}
+
+  - it: sets only its own target-group annotations, and joins step-ca's load balancer
+    asserts:
+      - equal:
+          path: metadata.annotations
+          value:
+            alb.ingress.kubernetes.io/group.name: step-ca
+            alb.ingress.kubernetes.io/listen-ports: '[{"HTTP":80}]'
+            alb.ingress.kubernetes.io/target-type: ip
+            alb.ingress.kubernetes.io/healthcheck-path: /readyz
+            alb.ingress.kubernetes.io/healthcheck-port: "8081"
+
+  - it: adds the given annotations, the chart's own winning
+    set:
+      ingress.annotations:
+        alb.ingress.kubernetes.io/scheme: internet-facing
+        alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443}]'
+        alb.ingress.kubernetes.io/healthcheck-path: /healthz
+    asserts:
+      - equal: {path: 'metadata.annotations["alb.ingress.kubernetes.io/scheme"]', value: internet-facing}
+      - equal: {path: 'metadata.annotations["alb.ingress.kubernetes.io/listen-ports"]', value: '[{"HTTP":80}]'}
+      - equal: {path: 'metadata.annotations["alb.ingress.kubernetes.io/healthcheck-path"]', value: /readyz}
+
+  - it: refuses ssl-redirect, which would redirect OCSP's plain-HTTP port to HTTPS
+    set:
+      ingress.annotations: {alb.ingress.kubernetes.io/ssl-redirect: "443"}
+    asserts:
+      - failedTemplate:
+          errorMessage: "ingress.annotations: leave out alb.ingress.kubernetes.io/ssl-redirect, which would redirect the plain-HTTP port of OCSP (and step-ca's CRL) to HTTPS"
+
+  - it: uses another ingress class
+    set: {ingress.className: internal-alb}
+    asserts:
+      - equal: {path: spec.ingressClassName, value: internal-alb}
+
+  - it: is off when disabled
+    set: {ingress.enabled: false}
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: health-checks the health port's NodePort for instance targets (Floci)
+    set: {ingress.targetType: instance, service.type: NodePort, service.healthNodePort: 30081}
+    asserts:
+      - equal: {path: 'metadata.annotations["alb.ingress.kubernetes.io/target-type"]', value: instance}
+      - equal: {path: 'metadata.annotations["alb.ingress.kubernetes.io/healthcheck-port"]', value: "30081"}
+
+  - it: needs a NodePort Service for instance targets
+    set: {ingress.targetType: instance}
+    asserts:
+      - failedTemplate:
+          errorMessage: "ingress.targetType instance needs service.type NodePort and service.healthNodePort, the NodePort the load balancer health-checks"
+
+  - it: needs the health NodePort for instance targets
+    set: {ingress.targetType: instance, service.type: NodePort}
+    asserts:
+      - failedTemplate:
+          errorMessage: "ingress.targetType instance needs service.type NodePort and service.healthNodePort, the NodePort the load balancer health-checks"

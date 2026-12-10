@@ -1,0 +1,7 @@
+apiVersion: v2
+name: step-ocsp
+description: step-ocsp, the OCSP responder for step-ca, answering at /ocsp on the PKI's Application Load Balancer
+type: application
+version: 0.1.0
+# The step-ocsp commit built by images/step-ocsp.
+appVersion: "370a98d"
