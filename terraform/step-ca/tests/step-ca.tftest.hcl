@@ -373,10 +373,10 @@ run "ocsp_enabled" {
     condition = one([
       for s in jsondecode(aws_kms_key.ocsp[0].policy).Statement : (
         s.Effect == "Deny" && s.Principal.AWS == "*" && s.Action == "kms:Sign" &&
-        s.Condition.ArnNotLike["aws:PrincipalArn"] == [aws_iam_role.step_ocsp[0].arn]
-      ) if s.Sid == "OnlyStepOcspSigns"
+        s.Condition.ArnNotLike["aws:PrincipalArn"] == concat([aws_iam_role.step_ocsp[0].arn], var.ca_key_signer_arns)
+      ) if s.Sid == "OnlyStepOcspAndSignersSign"
     ])
-    error_message = "The OCSP key must deny kms:Sign to everyone but the step-ocsp role."
+    error_message = "The OCSP key must deny kms:Sign to everyone but the step-ocsp role and ca_key_signer_arns."
   }
   assert {
     condition = (one([

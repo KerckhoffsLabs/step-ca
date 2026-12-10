@@ -123,8 +123,11 @@ resource "aws_kms_alias" "root" {
 # the ceremony) is made by hand like the CA's own (docs/pki-setup.md).
 #
 # Same protection as the intermediate: IAM policies still work (EnableIamPolicies), prevent_destroy
-# guards the key, and signing is denied to every principal but the step-ocsp role. The ceremony's
-# signers don't sign with it: they only need kms:GetPublicKey, which IAM can grant them.
+# guards the key, and signing is denied to every principal but the step-ocsp role and
+# ca_key_signer_arns. The signers need it for the ceremony: `step certificate create --kms --key`
+# signs a certificate request with the subject's key, proof that it holds it, before the
+# intermediate signs the certificate. That gives them nothing new: whoever signs with the
+# intermediate can already issue a responder certificate for any key. step-ca never may.
 resource "aws_kms_key" "ocsp" {
   count = var.ocsp_enabled ? 1 : 0
 
@@ -134,7 +137,7 @@ resource "aws_kms_key" "ocsp" {
   multi_region             = true
   deletion_window_in_days  = 30
 
-  # The step-ocsp role may sign and read the public key, nothing else.
+  # The step-ocsp role may sign and read the public key, nothing else. The signers sign through IAM.
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
@@ -153,13 +156,13 @@ resource "aws_kms_key" "ocsp" {
         Resource  = "*"
       },
       {
-        Sid       = "OnlyStepOcspSigns"
+        Sid       = "OnlyStepOcspAndSignersSign"
         Effect    = "Deny"
         Principal = { AWS = "*" }
         Action    = "kms:Sign"
         Resource  = "*"
         Condition = {
-          ArnNotLike = { "aws:PrincipalArn" = [aws_iam_role.step_ocsp[0].arn] }
+          ArnNotLike = { "aws:PrincipalArn" = concat([aws_iam_role.step_ocsp[0].arn], var.ca_key_signer_arns) }
         }
       },
     ]

@@ -109,7 +109,8 @@ everything else works.
 
 - **No CA private key ever exists outside KMS**, in production or locally (locally, "KMS" is Floci,
   so the keys stay inside the emulator). No `step ca init` with file keys, no exported keys. The
-  OCSP responder's key is in KMS too, and only step-ocsp may sign with it.
+  OCSP responder's key is in KMS too, and only step-ocsp and the ceremony's signers may sign with
+  it, never step-ca.
 - **The SCEP RA key is the one private key outside KMS, by design.** AWS KMS can't decrypt what
   SCEP devices send, so this key can't be in it. It isn't a CA key (it can't issue certificates),
   it lives in AWS Secrets Manager, from which the Secrets Store CSI Driver mounts it into step-ca's

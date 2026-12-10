@@ -263,8 +263,9 @@ intermediate, and a template that gives it the OCSP Signing extended key usage. 
 and renewed yearly with the same key. The commands are in
 [ocsp.md](ocsp.md#2-the-responder-certificate); `step-ocsp`'s chart takes `ocsp.crt`.
 
-Only step-ocsp's role may sign with the OCSP key. Your role needs only `kms:GetPublicKey` on it, for
-`step` to read the public key.
+Only step-ocsp's role and `ca_key_signer_arns` may sign with the OCSP key: `step` reads its public
+key and signs a certificate request with it before the intermediate signs the certificate. step-ca
+never may.
 
 ## Protect the root key (path A, production)
 

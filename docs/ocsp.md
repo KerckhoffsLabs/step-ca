@@ -38,7 +38,7 @@ One request:
 
    | Database | Answer |
    | --- | --- |
-   | in `revoked_x509_certs` | `revoked`, with the revocation time and reason, signed |
+   | in `revoked_x509_certs` | `revoked`, with the revocation time and reason code, signed |
    | else in `x509_certs` | `good`, signed |
    | else, or another issuer | `unauthorized`, unsigned |
    | database error or timeout, or the responder certificate isn't valid now | `tryLater`, unsigned |
@@ -55,8 +55,10 @@ until its `nextUpdate`, at most 15 minutes later.
 
 **A dedicated KMS key, not the intermediate's.** step-ocsp answers anyone who can reach `/ocsp`, so
 it never gets the power to issue certificates. Its key, `alias/step-ca-ocsp`, is in KMS like the CA's,
-and its key policy lets only step-ocsp's role sign with it: not step-ca, not the ceremony's signers.
-If it leaked, an attacker could forge OCSP answers, never certificates. The intermediate issues the
+and its key policy lets only step-ocsp's role and the ceremony's signers (`ca_key_signer_arns`) sign
+with it, never step-ca. The signers need it once a year, to issue its certificate, and gain nothing:
+they can already sign with the intermediate. If it leaked, an attacker could forge OCSP answers,
+never certificates. The intermediate issues the
 key a **responder certificate** (extended key usage OCSP Signing), which every answer carries.
 
 **No cache.** Every request reads the database and gets a freshly signed answer, so a revocation
@@ -152,9 +154,10 @@ step certificate create "$CA_NAME OCSP Responder" ocsp.crt --template ocsp.tpl \
   --not-after 8760h
 ```
 
-`--key` names the OCSP key in KMS, so no private key is written: `step` only reads its public key
-(`kms:GetPublicKey`, which the key policy leaves to IAM: your role needs it in its IAM policy). The
-intermediate key signs.
+`--key` names the OCSP key in KMS, so no private key is written. `step` reads its public key and
+signs a certificate request with it, proof that the key exists, so your role needs `kms:GetPublicKey`
+and `kms:Sign` on it in its IAM policy; the key policy allows `kms:Sign` only to `ca_key_signer_arns`
+and step-ocsp. The intermediate key signs the certificate.
 
 Check it with OpenSSL, which names the nocheck extension (`step certificate inspect` shows it only
 by its OID, `1.3.6.1.5.5.7.48.1.5`):
@@ -397,11 +400,12 @@ Revoke it, with the `ops` provisioner, and check again. No restart is needed:
 
 ```bash
 SERIAL=$(step certificate inspect x.crt --format json | jq -r .serial_number)
-step ca revoke --reason "OCSP check" $SERIAL
+step ca revoke --reasonCode 1 --reason "OCSP check" $SERIAL
 openssl ocsp -issuer intermediate_ca.crt -cert x.crt -url http://$PKI_HOST/ocsp -CAfile root_ca.crt
 ```
 
-It now prints `x.crt: revoked`, with the revocation time and reason.
+It now prints `x.crt: revoked`, with the revocation time and `Reason: keyCompromise`. The answer
+carries the RFC 5280 reason code (`--reasonCode`), not the free text; without a code it has none.
 
 The GET form, which caches and proxies can keep, gives the same answer:
 
