@@ -1,0 +1,15 @@
+{{- include "step-ocsp.validate" . }}
+# step-ocsp's config.yaml and the two certificates it names, mounted at /etc/step-ocsp.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "step-ocsp.fullname" . }}
+  labels:
+    {{- include "step-ocsp.labels" . | nindent 4 }}
+data:
+  config.yaml: |
+    {{- include "step-ocsp.config" . | nindent 4 }}
+  responder.crt: |
+    {{- .Values.certificates.responder | trim | nindent 4 }}
+  intermediate.crt: |
+    {{- .Values.certificates.issuer | trim | nindent 4 }}

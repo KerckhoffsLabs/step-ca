@@ -1,0 +1,52 @@
+# Example values for production (EKS). Copy this file, replace every placeholder, and follow
+# docs/ocsp.md. No secrets here: the database password is in the Secret named below.
+# kms.key (Terraform's output ocsp_key_uri) can be passed with --set, the certificates with
+# --set-file certificates.responder=responder.crt --set-file certificates.issuer=intermediate_ca.crt.
+
+# The chart published by a release already points at that release's image: leave this out.
+# Only when installing from a checkout of the repository (helm/step-ocsp), uncomment and set it:
+# image:
+#   repository: ghcr.io/OWNER/REPO/step-ocsp
+#   tag: "X.Y.Z"   # a released tag of this repository
+
+# Only if the GHCR package is private.
+# imagePullSecrets:
+#   - name: ghcr-pull
+
+# Two responders, in different zones, so one can be restarted or rescheduled while clients check.
+replicaCount: 2
+
+# Terraform's ocsp_service_account, which EKS Pod Identity gives step-ocsp's role.
+serviceAccount:
+  name: step-ocsp
+
+db:
+  # step-ca's database (step-ca's db.host).
+  host: stepca.abcdefghijkl.eu-west-1.rds.amazonaws.com
+  sslMode: verify-full
+  sslRootCert:
+    # The RDS CA bundle, the same ConfigMap as step-ca's.
+    configMap: rds-ca-bundle
+    key: ca.pem
+  # The stepocsp password, from Secrets Manager (Terraform's db_stepocsp_secret_arn).
+  existingSecret: step-ocsp-db
+  passwordKey: password
+
+kms:
+  uri: awskms:region=eu-west-1
+  key: awskms:key-id=00000000-0000-0000-0000-000000000000
+
+# http://pki.example.com/ocsp, on step-ca's load balancer.
+ingress:
+  host: pki.example.com
+  # step-ca's full name: its load balancer's group.
+  groupName: step-ca
+  annotations:
+    # Must be the same value as in step-ca's ingress.annotations (internal or internet-facing): the
+    # group shares one load balancer, and on a mismatch the controller rejects the whole group, SCEP
+    # and the CRL included.
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    # Recommended until step-ocsp limits its request rate: it signs every request with KMS. If set,
+    # the same value in step-ca's ingress.annotations, for the same reason; through step-ca's chart
+    # it also restricts SCEP on port 443 (docs/ocsp.md).
+    # alb.ingress.kubernetes.io/inbound-cidrs: 203.0.113.0/24

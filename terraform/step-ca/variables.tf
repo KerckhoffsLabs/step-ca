@@ -58,8 +58,9 @@ variable "root_key_enabled" {
 
 variable "ca_key_signer_arns" {
   description = <<-EOT
-    IAM principals, besides step-ca, that may sign with the CA keys: whoever runs the key ceremony,
-    the intermediate's renewal and the RA certificate (docs/pki-setup.md, docs/intune.md). Role or
+    IAM principals, besides step-ca, that may sign with the CA keys (and the OCSP key, for its
+    certificate): whoever runs the key ceremony, the intermediate's renewal, the RA certificate and
+    the OCSP responder certificate (docs/pki-setup.md, docs/intune.md, docs/ocsp.md). Role or
     user ARNs; wildcards allowed (ArnLike), e.g. an SSO permission set's role:
     arn:aws:iam::<account>:role/aws-reserved/sso.amazonaws.com/<region>/AWSReservedSSO_PkiAdmin_*.
     The key policies deny kms:Sign to every other principal, even one whose IAM policy allows it.
@@ -136,4 +137,16 @@ variable "tags" {
   description = "Tags added to every resource."
   type        = map(string)
   default     = {}
+}
+
+variable "ocsp_enabled" {
+  description = "Create what step-ocsp (the OCSP responder, helm/step-ocsp) needs: its signing key, its role and its database password. Off by default."
+  type        = bool
+  default     = false
+}
+
+variable "ocsp_service_account" {
+  description = "ServiceAccount of the step-ocsp pods: the chart's serviceAccount.name, step-ocsp by default (a fixed name, not the Helm release's)."
+  type        = string
+  default     = "step-ocsp"
 }

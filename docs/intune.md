@@ -313,7 +313,8 @@ jq --rawfile tpl scep.tpl \
 - `options.x509.template`: certificates are for client authentication only, and carry the CRL's
   address. step-ca's default would also make them TLS server certificates, for whatever names
   Intune approves. Without `crl.enabled`, drop the `crlDistributionPoints` line. A change applies
-  to certificates issued from then on.
+  to certificates issued from then on. Once the OCSP responder runs, [ocsp.md](ocsp.md) step 5
+  adds its address to this template.
 - `claims`: device certificates last `$DEVICE_CERT_DAYS` days. step-ca reads durations in hours at
   most (`8760h`, not `365d`), hence `* 24`. Intune doesn't send the SCEP profile's validity period
   to a third-party CA: without these claims step-ca gives its default, 24 hours, whatever the
@@ -630,8 +631,9 @@ Intune asks for the same revocation later, the CronJob reports it as done.
 
 Either way, step-ca publishes a new CRL at once (`generateOnRevoke`), and otherwise renews it
 before it expires. A checker that already downloaded the previous CRL may keep using it until its
-`nextUpdate`, so a revocation can take up to `crl.cacheDuration` to be seen everywhere. A revoked
-certificate can't be renewed.
+`nextUpdate`, so a revocation can take up to `crl.cacheDuration` to be seen everywhere. With the
+OCSP responder ([ocsp.md](ocsp.md)), a checker that asks it sees the revocation within 15 minutes.
+A revoked certificate can't be renewed.
 
 The intermediate certificate carries no CRL address: only device certificates do. A checker set to
 require revocation information for the whole chain (some VPN or RADIUS servers can be) would also

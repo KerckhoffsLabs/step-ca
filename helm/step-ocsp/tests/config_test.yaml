@@ -1,0 +1,74 @@
+suite: config.yaml
+templates:
+  - templates/configmap.yaml
+values:
+  - values/minimal.yaml
+tests:
+  - it: renders every key of step-ocsp's schema, and no secret
+    asserts:
+      - equal:
+          path: data["config.yaml"]
+          value: |
+            certificates:
+              issuer: /etc/step-ocsp/intermediate.crt
+              responder: /etc/step-ocsp/responder.crt
+            database:
+              host: db.example.test
+              max_conns: 4
+              name: stepca
+              port: 5432
+              query_timeout: 2s
+              sslmode: require
+              user: stepocsp
+            logging:
+              format: json
+              level: info
+              output: stdout
+            response:
+              validity: 15m
+            server:
+              health_listen: :8081
+              listen: :8080
+              shutdown_delay: 10s
+            signer:
+              key: awskms:key-id=11111111-2222-3333-4444-555555555555
+              kms: awskms:region=eu-west-1
+      - notMatchRegex: {path: 'data["config.yaml"]', pattern: 'password'}
+
+  - it: carries the two certificates next to the config
+    asserts:
+      - equal: {path: 'data["responder.crt"]', value: "-----BEGIN CERTIFICATE-----\nRESPONDERDUMMY\n-----END CERTIFICATE-----\n"}
+      - equal: {path: 'data["intermediate.crt"]', value: "-----BEGIN CERTIFICATE-----\nINTDUMMY\n-----END CERTIFICATE-----\n"}
+
+  - it: points sslrootcert at the mounted database CA
+    set: {db.sslMode: verify-full, db.sslRootCert.configMap: rds-ca-bundle}
+    asserts:
+      - matchRegex: {path: 'data["config.yaml"]', pattern: 'sslmode: verify-full'}
+      - matchRegex: {path: 'data["config.yaml"]', pattern: 'sslrootcert: /etc/step-ocsp/db-ca/ca.pem'}
+
+  - it: leaves sslrootcert out with the system roots
+    set: {db.sslMode: verify-full, db.sslRootCert.systemRoots: true}
+    asserts:
+      - notMatchRegex: {path: 'data["config.yaml"]', pattern: 'sslrootcert'}
+
+  - it: takes the tunables from the values
+    set:
+      db.port: 6432
+      db.database: other
+      db.user: ocsp2
+      db.maxConns: 8
+      db.queryTimeout: 500ms
+      response.validity: 1h
+      shutdownDelay: 5s
+      logging.format: text
+      logging.level: debug
+    asserts:
+      - matchRegex: {path: 'data["config.yaml"]', pattern: 'port: 6432'}
+      - matchRegex: {path: 'data["config.yaml"]', pattern: 'name: other'}
+      - matchRegex: {path: 'data["config.yaml"]', pattern: 'user: ocsp2'}
+      - matchRegex: {path: 'data["config.yaml"]', pattern: 'max_conns: 8'}
+      - matchRegex: {path: 'data["config.yaml"]', pattern: 'query_timeout: 500ms'}
+      - matchRegex: {path: 'data["config.yaml"]', pattern: 'validity: 1h'}
+      - matchRegex: {path: 'data["config.yaml"]', pattern: 'shutdown_delay: 5s'}
+      - matchRegex: {path: 'data["config.yaml"]', pattern: 'format: text'}
+      - matchRegex: {path: 'data["config.yaml"]', pattern: 'level: debug'}

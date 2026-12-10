@@ -45,3 +45,56 @@ resource "aws_eks_pod_identity_association" "step_ca" {
   service_account = var.service_account
   role_arn        = aws_iam_role.step_ca.arn
 }
+
+# step-ocsp's identity in AWS (only with ocsp_enabled): its own role, so that it can't use the
+# intermediate key and step-ca can't use the OCSP key. Trust scoped like step-ca's, to the
+# ServiceAccount of the association below.
+resource "aws_iam_role" "step_ocsp" {
+  count = var.ocsp_enabled ? 1 : 0
+
+  name = "step-ocsp"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "pods.eks.amazonaws.com" }
+      Action    = ["sts:AssumeRole", "sts:TagSession"]
+      Condition = {
+        StringEquals = {
+          "aws:SourceAccount"                         = data.aws_caller_identity.current.account_id
+          "aws:RequestTag/eks-cluster-arn"            = data.aws_eks_cluster.this.arn
+          "aws:RequestTag/kubernetes-namespace"       = var.namespace
+          "aws:RequestTag/kubernetes-service-account" = var.ocsp_service_account
+        }
+      }
+    }]
+  })
+}
+
+# Signing with the OCSP key, nothing else. It takes effect because the key policy keeps
+# EnableIamPolicies.
+resource "aws_iam_role_policy" "step_ocsp_kms" {
+  count = var.ocsp_enabled ? 1 : 0
+
+  name = "step-ocsp-kms"
+  role = aws_iam_role.step_ocsp[0].id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["kms:Sign", "kms:GetPublicKey"]
+      Resource = aws_kms_key.ocsp[0].arn
+    }]
+  })
+}
+
+# Binds the role to the step-ocsp chart's ServiceAccount (its serviceAccount.name, step-ocsp by
+# default; not named after the Helm release).
+resource "aws_eks_pod_identity_association" "step_ocsp" {
+  count = var.ocsp_enabled ? 1 : 0
+
+  cluster_name    = var.cluster_name
+  namespace       = var.namespace
+  service_account = var.ocsp_service_account
+  role_arn        = aws_iam_role.step_ocsp[0].arn
+}

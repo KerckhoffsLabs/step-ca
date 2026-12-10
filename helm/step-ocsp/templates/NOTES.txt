@@ -1,0 +1,18 @@
+step-ocsp is starting as {{ include "step-ocsp.fullname" . }} in namespace {{ .Release.Namespace }}, with {{ .Values.replicaCount }} replica(s).
+{{- if .Values.ingress.enabled }}
+
+It answers at http://{{ .Values.ingress.host }}/ocsp, on the load balancer of the group {{ .Values.ingress.groupName | quote }}
+(step-ca's). That is the address the certificate templates' ocspServer must name. Check it with:
+  openssl ocsp -issuer intermediate_ca.crt -cert <a certificate> -url http://{{ .Values.ingress.host }}/ocsp -resp_text
+{{- if not (hasKey .Values.ingress.annotations "alb.ingress.kubernetes.io/inbound-cidrs") }}
+
+step-ocsp signs a response for every request, with KMS. Consider restricting the clients with
+alb.ingress.kubernetes.io/inbound-cidrs, on this Ingress and step-ca's alike (docs/ocsp.md).
+{{- end }}
+{{- else }}
+
+No Ingress: the Service {{ include "step-ocsp.fullname" . }} answers inside the cluster only.
+{{- end }}
+
+The database is read as {{ .Values.db.user }} ({{ .Values.db.sslMode }}); the responder certificate must be renewed
+more than {{ .Values.response.validity }} before it expires. See docs/ocsp.md.

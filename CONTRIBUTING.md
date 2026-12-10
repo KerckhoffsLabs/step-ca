@@ -59,7 +59,7 @@ mise install
 helm plugin install https://github.com/helm-unittest/helm-unittest --version v1.2.1 --verify=false
 
 # Charts (.github/workflows/ci-chart.yml)
-for chart in step-ca step-intune; do
+for chart in step-ca step-intune step-ocsp; do
   helm unittest helm/$chart && helm/$chart/tests/checksum.sh
   helm lint --strict helm/$chart -f helm/$chart/tests/values/minimal.yaml
   for values in env/local/values.yaml env/production/values.example.yaml; do
@@ -72,7 +72,7 @@ done
 markdownlint-cli2 "docs/*.md" README.md SECURITY.md CONTRIBUTING.md
 
 # Images (.github/workflows/ci-images.yml)
-for image in step-ca step-intune intune-mock; do
+for image in step-ca step-intune step-ocsp intune-mock; do
   docker build --check images/$image && docker build images/$image
 done
 

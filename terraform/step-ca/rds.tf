@@ -64,3 +64,28 @@ resource "aws_secretsmanager_secret_version" "stepca" {
   secret_string_wo         = ephemeral.random_password.stepca.result
   secret_string_wo_version = 1
 }
+
+# The password of the `stepocsp` database role (only with ocsp_enabled), which step-ocsp reads the
+# certificates and revocations with. Created by hand like `stepca`, with SELECT on x509_certs and
+# revoked_x509_certs only. Generated and stored like the stepca password: ephemeral, write-only.
+ephemeral "random_password" "stepocsp" {
+  count = var.ocsp_enabled ? 1 : 0
+
+  length  = 32
+  special = false
+}
+
+resource "aws_secretsmanager_secret" "stepocsp" {
+  count = var.ocsp_enabled ? 1 : 0
+
+  name        = "step-ca/db-stepocsp"
+  description = "Password of the stepocsp role in the step-ca database"
+}
+
+resource "aws_secretsmanager_secret_version" "stepocsp" {
+  count = var.ocsp_enabled ? 1 : 0
+
+  secret_id                = aws_secretsmanager_secret.stepocsp[0].id
+  secret_string_wo         = ephemeral.random_password.stepocsp[0].result
+  secret_string_wo_version = 1
+}

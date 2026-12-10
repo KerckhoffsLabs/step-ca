@@ -35,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        chart: [step-ca, step-intune]
+        chart: [step-ca, step-intune, step-ocsp]
     env:
       CHART: helm/${{ matrix.chart }}
     steps:

@@ -38,6 +38,19 @@ account emulated by Floci; only the values differ.
     over HTTPS to have Intune validate each enrollment, and its **revocation CronJob**, which
     carries out on step-ca the revocations Intune requests, with a JWK provisioner that can only
     revoke.
+- **For OCSP (optional)**, the **step-ocsp responder** (`images/step-ocsp`, chart `helm/step-ocsp`),
+  described in [ocsp.md](ocsp.md). It answers whether a certificate is revoked from step-ca's
+  database, which it reads with a role that can only `SELECT` the issued and revoked certificates,
+  and signs each answer with a KMS key of its own, never the intermediate's. Its Ingress adds
+  `/ocsp`, over plain HTTP, to the PKI's load balancer:
+
+  ```text
+   relying parties ── HTTP /ocsp ──▶ PKI load balancer (step-ca's ALB, port 80)
+                                          │
+                                          ▼
+                                 step-ocsp pods ── SELECT ──▶ step-ca's database (read-only role)
+                                          └─────── kms:Sign ─▶ KMS: the OCSP key
+  ```
 
 ## Where configuration lives
 
@@ -52,6 +65,9 @@ account emulated by Floci; only the values differ.
 | SCEP RA key (Intune only) | AWS Secrets Manager (secret created by `terraform/step-ca`), mounted read-only into step-ca by the Secrets Store CSI Driver | you, with the AWS CLI ([intune.md](intune.md)) |
 | Bridge's Entra app and its permissions (Intune only) | Entra ID, Terraform state in S3 | `terraform/entra` ([intune.md](intune.md#the-bridges-entra-app)) |
 | Bridge secret (Intune only) | Kubernetes Secret: the Entra client secret | you, outside the chart |
+| OCSP key (OCSP only) | AWS KMS, created by `terraform/step-ca` (`ocsp_enabled`) | Terraform |
+| OCSP responder certificate (OCSP only, public) | ConfigMap from step-ocsp's chart values | a yearly ceremony and `helm upgrade` ([ocsp.md](ocsp.md#renewing-the-responder-certificate)) |
+| step-ocsp's database password (OCSP only) | Kubernetes Secret `step-ocsp-db`, from Secrets Manager | you, outside the chart |
 | AWS access | IAM role through EKS Pod Identity | `terraform/step-ca` |
 | AWS resources (cluster, keys, roles, database) | Terraform state in S3 | `terraform apply`, the same code locally and in production |
 
@@ -92,7 +108,9 @@ Any change to the chart or the guides must keep these true. Breaking one is a de
 everything else works.
 
 - **No CA private key ever exists outside KMS**, in production or locally (locally, "KMS" is Floci,
-  so the keys stay inside the emulator). No `step ca init` with file keys, no exported keys.
+  so the keys stay inside the emulator). No `step ca init` with file keys, no exported keys. The
+  OCSP responder's key is in KMS too, and only step-ocsp and the ceremony's signers may sign with
+  it, never step-ca.
 - **The SCEP RA key is the one private key outside KMS, by design.** AWS KMS can't decrypt what
   SCEP devices send, so this key can't be in it. It isn't a CA key (it can't issue certificates),
   it lives in AWS Secrets Manager, from which the Secrets Store CSI Driver mounts it into step-ca's
@@ -110,8 +128,8 @@ everything else works.
 ## Scope
 
 Covered here: the step-ca chart, the one-time PKI setup, local development on Floci, production
-on AWS (EKS, KMS, RDS) in one account, and SCEP enrollment for Microsoft Intune (the step-intune
-chart, [intune.md](intune.md)).
+on AWS (EKS, KMS, RDS) in one account, SCEP enrollment for Microsoft Intune (the step-intune
+chart, [intune.md](intune.md)), and OCSP (the step-ocsp chart, [ocsp.md](ocsp.md)).
 
 Not covered (yet):
 
@@ -125,6 +143,7 @@ Not covered (yet):
   checks revocation for the whole chain gets "revocation unknown" for the intermediate: Windows
   fails such a check with `CRYPT_E_NO_REVOCATION_CHECK`, and Windows NPS (802.1X and Wi-Fi with
   EAP-TLS) runs one by default. Check how your clients treat it ([intune.md](intune.md#2-turn-on-scep-the-crl-and-the-pki-hostname)).
+  step-ocsp doesn't answer for the intermediate either: only for the certificates it issues.
 
 ## Local versus production
 

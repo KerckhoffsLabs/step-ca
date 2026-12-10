@@ -7,7 +7,7 @@ on:
 # Pushing a v* tag releases: this workflow publishes every image to the GitHub Container Registry
 # as ghcr.io/<owner>/<repo>/<image>:{<version>,latest}, attests their provenance, publishes the
 # Helm charts as oci://ghcr.io/<owner>/<repo>/charts/<chart>:<version>, each pointing at its image
-# (step-ca and step-intune), then creates the GitHub release. Don't create the release by hand first: releases are immutable, so the release
+# (step-ca, step-intune and step-ocsp), then creates the GitHub release. Don't create the release by hand first: releases are immutable, so the release
 # job fails on one that already exists.
 #
 # images/intune-mock is deliberately not published: it's a test double that accepts any challenge,
@@ -39,7 +39,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [step-ca, step-intune]
+        image: [step-ca, step-intune, step-ocsp]
         arch: [amd64, arm64]
         include:
           - arch: amd64
@@ -90,7 +90,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [step-ca, step-intune]
+        image: [step-ca, step-intune, step-ocsp]
     steps:
       - name: Derive image name and version from tag
         run: |
@@ -145,7 +145,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        chart: [step-ca, step-intune]
+        chart: [step-ca, step-intune, step-ocsp]
     env:
       CHART_DIR: helm/${{ matrix.chart }}
     steps:

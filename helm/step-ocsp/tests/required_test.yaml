@@ -1,0 +1,67 @@
+suite: required values
+templates:
+  - templates/configmap.yaml
+values:
+  - values/minimal.yaml
+tests:
+  - it: requires image.tag
+    set: {image.tag: ""}
+    asserts: [{failedTemplate: {errorPattern: 'image.tag is required'}}]
+  - it: requires db.host
+    set: {db.host: ""}
+    asserts: [{failedTemplate: {errorPattern: 'db.host is required'}}]
+  - it: requires kms.uri
+    set: {kms.uri: ""}
+    asserts: [{failedTemplate: {errorPattern: 'kms.uri is required'}}]
+  - it: requires kms.key
+    set: {kms.key: ""}
+    asserts: [{failedTemplate: {errorPattern: 'kms.key is required'}}]
+  - it: requires the responder certificate
+    set: {certificates.responder: ""}
+    asserts: [{failedTemplate: {errorPattern: 'certificates.responder is required'}}]
+  - it: requires the issuer certificate
+    set: {certificates.issuer: ""}
+    asserts: [{failedTemplate: {errorPattern: 'certificates.issuer is required'}}]
+  - it: requires ingress.host with the Ingress
+    set: {ingress.host: ""}
+    asserts: [{failedTemplate: {errorPattern: 'ingress.host is required'}}]
+  - it: requires ingress.groupName with the Ingress
+    set: {ingress.groupName: ""}
+    asserts: [{failedTemplate: {errorPattern: 'ingress.groupName is required'}}]
+  - it: needs neither without the Ingress
+    set: {ingress.enabled: false, ingress.host: "", ingress.groupName: ""}
+    asserts: [{hasDocuments: {count: 1}}]
+  - it: requires the database Secret
+    set: {db.existingSecret: ""}
+    asserts: [{failedTemplate: {errorPattern: 'db.existingSecret is required'}}]
+  - it: needs the database CA with verify-full
+    set: {db.sslMode: verify-full}
+    asserts:
+      - failedTemplate:
+          errorMessage: "db.sslMode verify-full needs the CA that signed the database certificate: set db.sslRootCert.configMap (for RDS, the RDS CA bundle), or db.sslRootCert.systemRoots=true if it chains to a public CA"
+  - it: needs the database CA with verify-ca
+    set: {db.sslMode: verify-ca}
+    asserts: [{failedTemplate: {errorPattern: 'db.sslMode verify-ca needs the CA'}}]
+  - it: accepts verify-full with the system roots
+    set: {db.sslMode: verify-full, db.sslRootCert.systemRoots: true}
+    asserts: [{hasDocuments: {count: 1}}]
+  - it: refuses a shutdown delay that doesn't fit in the grace period
+    set: {shutdownDelay: 25s}
+    asserts:
+      - failedTemplate:
+          errorMessage: "shutdownDelay (25s) plus step-ocsp's 10s drain must fit in terminationGracePeriodSeconds (30): raise terminationGracePeriodSeconds to 35 or more, or the pods are killed mid-drain"
+  - it: accepts a shutdown delay that fits exactly
+    set: {shutdownDelay: 20s}
+    asserts: [{hasDocuments: {count: 1}}]
+  - it: accepts a longer delay with a longer grace period
+    set: {shutdownDelay: 60s, terminationGracePeriodSeconds: 70}
+    asserts: [{hasDocuments: {count: 1}}]
+  - it: rejects a shutdown delay over step-ocsp's 60s limit
+    set: {shutdownDelay: 61s, terminationGracePeriodSeconds: 120}
+    asserts: [{failedTemplate: {errorPattern: 'shutdownDelay'}}]
+  - it: rejects an unknown log level
+    set: {logging.level: trace}
+    asserts: [{failedTemplate: {errorPattern: 'level'}}]
+  - it: rejects a validity step-ocsp refuses
+    set: {response.validity: 15}
+    asserts: [{failedTemplate: {errorPattern: 'validity'}}]
