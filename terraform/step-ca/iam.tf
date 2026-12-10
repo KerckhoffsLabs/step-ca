@@ -88,7 +88,8 @@ resource "aws_iam_role_policy" "step_ocsp_kms" {
   })
 }
 
-# Binds the role to the step-ocsp chart's ServiceAccount, named after its Helm release.
+# Binds the role to the step-ocsp chart's ServiceAccount (its serviceAccount.name, step-ocsp by
+# default; not named after the Helm release).
 resource "aws_eks_pod_identity_association" "step_ocsp" {
   count = var.ocsp_enabled ? 1 : 0
 
