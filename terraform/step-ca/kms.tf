@@ -116,3 +116,63 @@ resource "aws_kms_alias" "root" {
   name          = "alias/step-ca-root"
   target_key_id = aws_kms_key.root[0].key_id
 }
+
+# Only with ocsp_enabled. The key step-ocsp signs OCSP responses with, apart from the intermediate
+# so that the responder, which answers anyone who asks, never holds the power to issue
+# certificates. Its certificate (a short-lived delegated responder, issued by the intermediate in
+# the ceremony) is made by hand like the CA's own (docs/pki-setup.md).
+#
+# Same protection as the intermediate: IAM policies still work (EnableIamPolicies), prevent_destroy
+# guards the key, and signing is denied to every principal but the step-ocsp role. The ceremony's
+# signers don't sign with it: they only need kms:GetPublicKey, which IAM can grant them.
+resource "aws_kms_key" "ocsp" {
+  count = var.ocsp_enabled ? 1 : 0
+
+  description              = "${var.ca_name} OCSP responder"
+  customer_master_key_spec = var.key_spec_intermediate
+  key_usage                = "SIGN_VERIFY"
+  multi_region             = true
+  deletion_window_in_days  = 30
+
+  # The step-ocsp role may sign and read the public key, nothing else.
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "EnableIamPolicies"
+        Effect    = "Allow"
+        Principal = { AWS = local.account_root }
+        Action    = "kms:*"
+        Resource  = "*"
+      },
+      {
+        Sid       = "StepOcspSigns"
+        Effect    = "Allow"
+        Principal = { AWS = aws_iam_role.step_ocsp[0].arn }
+        Action    = ["kms:Sign", "kms:GetPublicKey"]
+        Resource  = "*"
+      },
+      {
+        Sid       = "OnlyStepOcspSigns"
+        Effect    = "Deny"
+        Principal = { AWS = "*" }
+        Action    = "kms:Sign"
+        Resource  = "*"
+        Condition = {
+          ArnNotLike = { "aws:PrincipalArn" = [aws_iam_role.step_ocsp[0].arn] }
+        }
+      },
+    ]
+  })
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "aws_kms_alias" "ocsp" {
+  count = var.ocsp_enabled ? 1 : 0
+
+  name          = "alias/step-ca-ocsp"
+  target_key_id = aws_kms_key.ocsp[0].key_id
+}

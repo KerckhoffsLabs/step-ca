@@ -137,3 +137,15 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "ocsp_enabled" {
+  description = "Create what step-ocsp (the OCSP responder, charts/step-ocsp) needs: its signing key, its role and its database password. Off by default."
+  type        = bool
+  default     = false
+}
+
+variable "ocsp_service_account" {
+  description = "ServiceAccount of the step-ocsp pods: the chart names it after the Helm release."
+  type        = string
+  default     = "step-ocsp"
+}

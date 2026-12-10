@@ -10,3 +10,5 @@ scep_enabled = true
 # Local data is thrown away with Floci's volume.
 db_deletion_protection   = false
 db_backup_retention_days = 0
+# The OCSP responder's key, role and database password.
+ocsp_enabled = true

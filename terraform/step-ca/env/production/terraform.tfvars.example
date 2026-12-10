@@ -16,6 +16,8 @@ root_key_enabled = false
 intermediate_replica_key_arns = []
 # SCEP for Microsoft Intune (docs/intune.md): the RA key's secret and step-ca's permission to read it.
 scep_enabled = false
+# OCSP responder (step-ocsp): its signing key, role and database password. See docs/production-aws.md.
+ocsp_enabled = false
 
 db_instance_class        = "db.t4g.small"
 db_multi_az              = true

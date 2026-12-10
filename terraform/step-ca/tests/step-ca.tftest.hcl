@@ -329,3 +329,84 @@ run "step_ca_role_trusts_only_its_service_account" {
     error_message = "The step-ca role must be assumable only for its cluster, namespace and ServiceAccount."
   }
 }
+
+run "ocsp_disabled_by_default" {
+  command = apply
+
+  assert {
+    condition     = length(aws_kms_key.ocsp) == 0 && length(aws_kms_alias.ocsp) == 0
+    error_message = "Without ocsp_enabled, there must be no OCSP key."
+  }
+  assert {
+    condition     = length(aws_iam_role.step_ocsp) == 0 && length(aws_iam_role_policy.step_ocsp_kms) == 0 && length(aws_eks_pod_identity_association.step_ocsp) == 0
+    error_message = "Without ocsp_enabled, there must be no step-ocsp role, policy or association."
+  }
+  assert {
+    condition     = length(aws_secretsmanager_secret.stepocsp) == 0 && length(aws_secretsmanager_secret_version.stepocsp) == 0
+    error_message = "Without ocsp_enabled, there must be no stepocsp password."
+  }
+  assert {
+    condition     = output.ocsp_key_arn == null && output.ocsp_key_uri == null && output.step_ocsp_role_arn == null && output.db_stepocsp_secret_arn == null
+    error_message = "Without ocsp_enabled, the OCSP outputs must be null."
+  }
+}
+
+run "ocsp_enabled" {
+  command = apply
+  # A state of its own: the OCSP key has prevent_destroy, so it can't leave the shared state.
+  state_key = "ocsp"
+
+  variables {
+    ocsp_enabled = true
+  }
+
+  assert {
+    condition = (aws_kms_key.ocsp[0].customer_master_key_spec == var.key_spec_intermediate &&
+    aws_kms_key.ocsp[0].multi_region && aws_kms_key.ocsp[0].key_usage == "SIGN_VERIFY")
+    error_message = "The OCSP key must be a multi-Region signing key of the intermediate's spec."
+  }
+  assert {
+    condition     = aws_kms_alias.ocsp[0].name == "alias/step-ca-ocsp"
+    error_message = "The alias must be alias/step-ca-ocsp."
+  }
+  assert {
+    condition = one([
+      for s in jsondecode(aws_kms_key.ocsp[0].policy).Statement : (
+        s.Effect == "Deny" && s.Principal.AWS == "*" && s.Action == "kms:Sign" &&
+        s.Condition.ArnNotLike["aws:PrincipalArn"] == [aws_iam_role.step_ocsp[0].arn]
+      ) if s.Sid == "OnlyStepOcspSigns"
+    ])
+    error_message = "The OCSP key must deny kms:Sign to everyone but the step-ocsp role."
+  }
+  assert {
+    condition = (one([
+      for s in jsondecode(aws_kms_key.ocsp[0].policy).Statement : sort(s.Action) if s.Sid == "StepOcspSigns"
+    ]) == tolist(["kms:GetPublicKey", "kms:Sign"]) && contains([for s in jsondecode(aws_kms_key.ocsp[0].policy).Statement : s.Sid], "EnableIamPolicies"))
+    error_message = "The OCSP key policy must let step-ocsp sign and read the public key, and keep EnableIamPolicies."
+  }
+  assert {
+    condition = jsondecode(aws_iam_role.step_ocsp[0].assume_role_policy).Statement[0].Condition.StringEquals == {
+      "aws:SourceAccount"                         = "111111111111"
+      "aws:RequestTag/eks-cluster-arn"            = "arn:aws:eks:us-east-1:111111111111:cluster/t"
+      "aws:RequestTag/kubernetes-namespace"       = "kerckhoffslabs"
+      "aws:RequestTag/kubernetes-service-account" = "step-ocsp"
+    }
+    error_message = "The step-ocsp role must be assumable only for its cluster, namespace and ServiceAccount."
+  }
+  assert {
+    condition     = aws_eks_pod_identity_association.step_ocsp[0].namespace == var.namespace && aws_eks_pod_identity_association.step_ocsp[0].service_account == "step-ocsp"
+    error_message = "The association must be for the release namespace and the step-ocsp ServiceAccount."
+  }
+  assert {
+    condition     = aws_secretsmanager_secret.stepocsp[0].name == "step-ca/db-stepocsp"
+    error_message = "The secret must be step-ca/db-stepocsp."
+  }
+  assert {
+    condition     = aws_secretsmanager_secret_version.stepocsp[0].secret_string == null && aws_secretsmanager_secret_version.stepocsp[0].secret_string_wo_version == 1
+    error_message = "The stepocsp password must only be written through secret_string_wo."
+  }
+  assert {
+    condition     = output.ocsp_key_uri == "awskms:key-id=${aws_kms_key.ocsp[0].key_id}" && output.step_ocsp_role_arn == aws_iam_role.step_ocsp[0].arn && output.db_stepocsp_secret_arn == aws_secretsmanager_secret.stepocsp[0].arn
+    error_message = "The OCSP outputs must name the key URI, the role and the secret."
+  }
+}
