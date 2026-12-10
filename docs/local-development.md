@@ -763,12 +763,13 @@ It prints `Response verify OK` and `ocsp-test.crt: good`, after `WARNING: no non
 
 ```bash
 SERIAL=$(step certificate inspect ocsp-test.crt --format json | jq -r .serial_number)
-step ca revoke --reason "OCSP check" $SERIAL
+step ca revoke --reasonCode 1 --reason "OCSP check" $SERIAL
 openssl ocsp -issuer intermediate_ca.crt -cert ocsp-test.crt \
   -url http://pki.kerckhoffslabs.local/ocsp -CAfile root_ca.crt
 ```
 
-It now prints `ocsp-test.crt: revoked`, with the time and reason. `step ca revoke` asks for the
+It now prints `ocsp-test.crt: revoked`, with the time and `Reason: keyCompromise` (`--reasonCode 1`;
+without a code, the reason is unspecified and the answer leaves it out). `step ca revoke` asks for the
 `ops` password. The device certificate revoked in the SCEP section's step 9 shows `revoked` too
 (`-cert device/device.crt`). Each request is in step-ocsp's log:
 
