@@ -99,6 +99,9 @@ curl -s --cacert root_ca.crt https://ca.internal.example.com/acme/acme/directory
 ACME clients must trust `root_ca.crt` and be able to reach the CA. Likewise, the CA must be able
 to reach the clients to validate the HTTP-01 or TLS-ALPN-01 challenges.
 
+For managed Macs, an ACME provisioner can instead require Apple's device attestation
+(`device-attest-01`): see [apple-acme-attestation.md](apple-acme-attestation.md).
+
 ### Change a provisioner
 
 For example, the default and maximum certificate lifetimes:

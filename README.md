@@ -36,6 +36,8 @@ Read in this order:
    through the step-intune bridge.
    [local-development.md](docs/local-development.md#scep-with-the-intune-mock) runs the same flow
    locally against an Intune mock.
+6. [apple-acme-attestation.md](docs/apple-acme-attestation.md), if managed Macs need certificates:
+   ACME with Apple's device attestation, keys bound to the Secure Enclave.
 
 ## Releases
 
