@@ -42,7 +42,11 @@ ingress:
   # step-ca's full name: its load balancer's group.
   groupName: step-ca
   annotations:
-    # The same as step-ca's Ingress: the group shares one load balancer and its port 80.
+    # Must be the same value as in step-ca's ingress.annotations (internal or internet-facing): the
+    # group shares one load balancer, and on a mismatch the controller rejects the whole group, SCEP
+    # and the CRL included.
     alb.ingress.kubernetes.io/scheme: internet-facing
-    # Recommended until step-ocsp limits its request rate: it signs every request with KMS.
+    # Recommended until step-ocsp limits its request rate: it signs every request with KMS. If set,
+    # the same value in step-ca's ingress.annotations, for the same reason; through step-ca's chart
+    # it also restricts SCEP on port 443 (docs/ocsp.md).
     # alb.ingress.kubernetes.io/inbound-cidrs: 203.0.113.0/24

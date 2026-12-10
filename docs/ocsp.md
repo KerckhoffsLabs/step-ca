@@ -317,24 +317,45 @@ interval. Or raise `shutdownDelay` (up to `60s`), with `terminationGracePeriodSe
 
 A relying party finds the responder through the certificate's Authority Information Access
 extension. step-ca writes it from the provisioner's X.509 template: add
-`"ocspServer": ["http://<pki host>/ocsp"]`, next to `crlDistributionPoints`.
+`"ocspServer": ["http://<pki host>/ocsp"]`, next to `crlDistributionPoints`. Add it only once
+step-ocsp answers (the first `openssl ocsp` check of step 6, which doesn't need it, passes): an
+address goes into every certificate for its whole lifetime, and one that doesn't answer is a dead
+end for relying parties.
 
-For the Intune SCEP provisioner, write `scep.tpl` again as in
-[intune.md](intune.md#3-scep-provisioner-and-webhooks) step 3, which now has the line, with
-`OCSP_URL` and `CRL_URL` set as in its shell variables:
+For the Intune SCEP provisioner, the template of
+[intune.md](intune.md#3-scep-provisioner-and-webhooks) step 3 gets one more line, before
+`crlDistributionPoints`:
 
 ```text
+  "ocspServer": ["$OCSP_URL"],
+```
+
+Write it again with that line, with `CRL_URL` as in intune.md's shell variables, and put it in the
+provisioner:
+
+```bash
+CRL_URL=http://$PKI_HOST/crl
+cat > scep.tpl <<EOF
+{
+  "subject": {{ toJson .Subject }},
+  "sans": {{ toJson .SANs }},
+{{- if typeIs "*rsa.PublicKey" .Insecure.CR.PublicKey }}
+  "keyUsage": ["keyEncipherment", "digitalSignature"],
+{{- else }}
+  "keyUsage": ["digitalSignature"],
+{{- end }}
   "extKeyUsage": ["clientAuth"],
   "ocspServer": ["$OCSP_URL"],
   "crlDistributionPoints": ["$CRL_URL"]
-```
-
-Then put it in the provisioner:
-
-```bash
+}
+EOF
+grep -E 'ocspServer|crlDistributionPoints' scep.tpl
 jq --rawfile tpl scep.tpl '(.provisioners[] | select(.name == "intune") | .options.x509.template) = $tpl' \
    provisioners.json > provisioners.new && mv provisioners.new provisioners.json
 ```
+
+`grep` must show both addresses in full, `http://` and the hostname: an empty variable would write
+`""` into every certificate.
 
 Other provisioners: [administration.md](administration.md#revocation-addresses-crl-and-ocsp). A
 provisioner without a template needs one to carry the address. Apply the provisioners as any

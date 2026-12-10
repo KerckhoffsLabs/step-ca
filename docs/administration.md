@@ -148,7 +148,7 @@ A relying party can only check a certificate's revocation at an address the cert
 the CRL's (`crlDistributionPoints`, [intune.md](intune.md#2-turn-on-scep-the-crl-and-the-pki-hostname))
 and the OCSP responder's (`ocspServer`, [ocsp.md](ocsp.md)). step-ca writes them from the
 provisioner's X.509 template; its default template writes neither. Give each provisioner whose
-certificates are checked a template: step-ca's default one plus the two addresses, with `PKI_HOST`
+certificates are checked a template: step-ca's default one plus the CRL's address, with `PKI_HOST`
 set to the PKI's hostname (step-ca's `ingress.host`):
 
 ```bash
@@ -162,18 +162,25 @@ cat > leaf.tpl <<EOF
   "keyUsage": ["digitalSignature"],
 {{- end }}
   "extKeyUsage": ["serverAuth", "clientAuth"],
-  "crlDistributionPoints": ["http://$PKI_HOST/crl"],
-  "ocspServer": ["http://$PKI_HOST/ocsp"]
+  "crlDistributionPoints": ["http://$PKI_HOST/crl"]
 }
 EOF
 jq --rawfile tpl leaf.tpl '(.provisioners[] | select(.name == "acme") | .options.x509.template) = $tpl' \
    provisioners.json > provisioners.new && mv provisioners.new provisioners.json
 ```
 
-Drop the line of an address you don't publish: `crlDistributionPoints` without `crl.enabled`,
-`ocspServer` without step-ocsp. A provisioner that already has a template (the Intune SCEP one,
-the bridge's) gets the lines added to it instead. The change applies to certificates issued from
-then on; certificates issued before keep the addresses they have.
+Without `crl.enabled`, drop the `crlDistributionPoints` line and the comma ending the line before.
+Once step-ocsp answers at `http://$PKI_HOST/ocsp` ([ocsp.md](ocsp.md), its step 6 passes), add its
+address before `crlDistributionPoints`:
+
+```text
+  "ocspServer": ["http://$PKI_HOST/ocsp"],
+```
+
+Not before: an address goes into every certificate for its whole lifetime, and one that doesn't
+answer is a dead end for relying parties. A provisioner that already has a template (the Intune
+SCEP one, the bridge's) gets the lines added to it instead. The change applies to certificates
+issued from then on; certificates issued before keep the addresses they have.
 
 ## Reserve the CA's names
 
