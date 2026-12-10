@@ -156,20 +156,21 @@ step certificate create "$CA_NAME OCSP Responder" ocsp.crt --template ocsp.tpl \
 (`kms:GetPublicKey`, which the key policy leaves to IAM: your role needs it in its IAM policy). The
 intermediate key signs.
 
-Check it:
+Check it with OpenSSL, which names the nocheck extension (`step certificate inspect` shows it only
+by its OID, `1.3.6.1.5.5.7.48.1.5`):
 
 ```bash
-step certificate inspect ocsp.crt
+openssl x509 -in ocsp.crt -noout -issuer -enddate -ext keyUsage,extendedKeyUsage,noCheck
 ```
 
-It shows the issuer `$CA_NAME Intermediate CA`, a validity of one year, and among its extensions:
+It shows the issuer `$CA_NAME Intermediate CA`, an expiry one year from now, and:
 
 ```text
-            X509v3 Key Usage: critical
-                Digital Signature
-            X509v3 Extended Key Usage:
-                OCSP Signing
-            OCSP No Check:
+X509v3 Key Usage: critical
+    Digital Signature
+X509v3 Extended Key Usage:
+    OCSP Signing
+OCSP No Check:
 ```
 
 Keep `ocsp.crt` with the PKI's other files: it's public.
@@ -266,7 +267,7 @@ AWS Load Balancer Controller builds one load balancer from step-ca's Ingresses a
 The Ingresses of a group must agree on every setting of the load balancer and of the listeners they
 share. **Set any group-wide or port-80 annotation identically in both charts' `ingress.annotations`**:
 `alb.ingress.kubernetes.io/scheme`, `alb.ingress.kubernetes.io/inbound-cidrs` (port 80 is shared
-with `/crl`), and any of `security-groups`, `subnets`, `ip-address-type`, `load-balancer-attributes`
+with `/crl`; step-ca's chart also puts it on SCEP's port 443), and any of `security-groups`, `subnets`, `ip-address-type`, `load-balancer-attributes`
 or `wafv2-acl-arn` you set. If they differ, the controller rejects the whole group: SCEP and the CRL
 stop being updated too, not only OCSP. Change them in both charts together, and check the
 controller's events after each upgrade:
@@ -431,12 +432,17 @@ step-ocsp signs an answer for every request about a known certificate, with KMS,
 limit yet: it comes in a follow-up release. Until then, anyone who can reach `/ocsp` can make it
 sign as fast as it can, on the account's KMS request quota, which step-ca's issuance shares.
 
-Restrict who can reach it where you can:
+Restrict who can reach it where you can. The load balancer is shared, and step-ca's chart puts its
+`ingress.annotations` on both its Ingresses, SCEP on port 443 and the CRL on port 80: the first two
+measures below also restrict SCEP enrollment and the CRL. With Intune devices enrolling from the
+internet, they would stop enrolling from outside the allowed networks.
 
-- an `internal` load balancer, if every relying party is on the corporate network;
-- `alb.ingress.kubernetes.io/inbound-cidrs`, with the relying parties' networks, in **both** charts'
-  `ingress.annotations` ([The shared load balancer](#the-shared-load-balancer)). It applies to port
-  80, so the CRL's clients must be in it too;
+- an `internal` load balancer, if every relying party, every CRL client and every enrolling
+  device is on the corporate network or VPN;
+- `alb.ingress.kubernetes.io/inbound-cidrs`, with the networks of the relying parties, the CRL's
+  clients and the enrolling devices, in **both** charts' `ingress.annotations`
+  ([The shared load balancer](#the-shared-load-balancer)). Through step-ca's chart it applies to
+  both ports, as [intune.md](intune.md#2-turn-on-scep-the-crl-and-the-pki-hostname) says;
 - an AWS WAF rate-based rule on the load balancer (`wafv2-acl-arn`, in both charts as well).
 
 Watch the KMS `Sign` calls on the OCSP key in CloudTrail, or its CloudWatch metrics.

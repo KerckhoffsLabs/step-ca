@@ -685,7 +685,7 @@ step certificate create "Example Corp OCSP Responder" ocsp.crt --template ocsp.t
   --kms "$KMS" --key "$OCSP_KEY_URI" \
   --ca intermediate_ca.crt --ca-kms "$KMS" --ca-key "$INT_KEY_URI" \
   --not-after 8760h
-step certificate inspect ocsp.crt | grep -A1 -E 'Extended Key Usage|OCSP No Check'
+openssl x509 -in ocsp.crt -noout -ext extendedKeyUsage,noCheck
 ```
 
 It shows `OCSP Signing` and `OCSP No Check`.
