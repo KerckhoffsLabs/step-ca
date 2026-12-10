@@ -33,6 +33,9 @@ logging:
 
 service:
   type: NodePort
+  # Local only: the load balancer's health check reaches /readyz through kube-proxy, which picks any
+  # pod, so it tests the Service rather than each pod (a draining or failing pod isn't taken out on
+  # its own). Production uses ip targets, which health-check every pod.
   healthNodePort: 30081
 
 # http://pki.kerckhoffslabs.local/ocsp, on step-ca's load balancer (helm/step-ca/env/local/values.yaml).
