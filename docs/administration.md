@@ -142,6 +142,39 @@ For Intune, the whole setup (RA key, SCEP-only endpoint, webhooks, the step-intu
 revocation CronJob and its revoke-only provisioner, and the Intune profiles) is in
 [intune.md](intune.md).
 
+### Revocation addresses (CRL and OCSP)
+
+A relying party can only check a certificate's revocation at an address the certificate carries:
+the CRL's (`crlDistributionPoints`, [intune.md](intune.md#2-turn-on-scep-the-crl-and-the-pki-hostname))
+and the OCSP responder's (`ocspServer`, [ocsp.md](ocsp.md)). step-ca writes them from the
+provisioner's X.509 template; its default template writes neither. Give each provisioner whose
+certificates are checked a template: step-ca's default one plus the two addresses, with `PKI_HOST`
+set to the PKI's hostname (step-ca's `ingress.host`):
+
+```bash
+cat > leaf.tpl <<EOF
+{
+  "subject": {{ toJson .Subject }},
+  "sans": {{ toJson .SANs }},
+{{- if typeIs "*rsa.PublicKey" .Insecure.CR.PublicKey }}
+  "keyUsage": ["keyEncipherment", "digitalSignature"],
+{{- else }}
+  "keyUsage": ["digitalSignature"],
+{{- end }}
+  "extKeyUsage": ["serverAuth", "clientAuth"],
+  "crlDistributionPoints": ["http://$PKI_HOST/crl"],
+  "ocspServer": ["http://$PKI_HOST/ocsp"]
+}
+EOF
+jq --rawfile tpl leaf.tpl '(.provisioners[] | select(.name == "acme") | .options.x509.template) = $tpl' \
+   provisioners.json > provisioners.new && mv provisioners.new provisioners.json
+```
+
+Drop the line of an address you don't publish: `crlDistributionPoints` without `crl.enabled`,
+`ocspServer` without step-ocsp. A provisioner that already has a template (the Intune SCEP one,
+the bridge's) gets the lines added to it instead. The change applies to certificates issued from
+then on; certificates issued before keep the addresses they have.
+
 ## Reserve the CA's names
 
 Without a policy, any provisioner that lets the requester choose the names (JWK, X5C, OIDC, ...)
@@ -268,6 +301,16 @@ with the variables of [production-aws.md](production-aws.md#prerequisites) set:
 `helm rollback` step-ca. step-ca then reads the provisioners and admins from the database again, as
 they were before the migration: changes made in `provisioners.json` since aren't there. This needs
 the webhook secrets still in the bridge's Secret, which is why step 6 comes last.
+
+## Scheduled renewals
+
+The PKI's own certificates expire; renew each before it does:
+
+| What | When | How |
+| --- | --- | --- |
+| Intermediate certificate | Before it expires (its lifetime from pki-setup.md step 1) | [pki-setup.md](pki-setup.md#renewing-the-intermediate) |
+| OCSP responder certificate (OCSP only) | Yearly, at least a month before it expires | [ocsp.md](ocsp.md#renewing-the-responder-certificate): same key, new certificate, `helm upgrade` of step-ocsp |
+| Intune RA certificate (Intune only) | Yearly, before `ra.crt` expires | [intune.md](intune.md#rotation) |
 
 ## Where this state lives
 

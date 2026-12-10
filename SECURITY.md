@@ -4,18 +4,20 @@
 
 In scope:
 
-- the Helm charts (`helm/step-ca`, `helm/step-intune`), when they render something less safe than
+- the Helm charts (`helm/step-ca`, `helm/step-intune`, `helm/step-ocsp`), when they render something less safe than
   the documentation says, for example:
   - step-ca's admin API (remote administration is off), `/provisioners` or anything other than `/scep/...` and `/crl` reachable
     through the SCEP Service, or, through the PKI load balancer, anything other than `/scep/...`
-    over HTTPS and `/crl` over HTTP;
+    over HTTPS and `/crl` and `/ocsp` over HTTP;
   - the SCEP RA key, the database password or the bridge's secrets mounted, exposed or readable
     beyond what each pod needs;
   - a pod running as root, with a writable root filesystem, extra capabilities or a Kubernetes API
     token when the chart says otherwise;
   - the bridge answering `/validate` or `/notify` to a client other than step-ca when
     `clientAuth` is set;
-- the images (`images/step-ca`, `images/step-intune`): a build that can be made to compile other
+  - step-ocsp's pods getting more than `kms:Sign` and `kms:GetPublicKey` on the OCSP key, or
+    another key, or its database role more than `SELECT` on the two tables `docs/ocsp.md` names;
+- the images (`images/step-ca`, `images/step-intune`, `images/step-ocsp`): a build that can be made to compile other
   source than the pinned release or commit, or a published image that contains more than the
   documented binaries;
 - the guides in `docs/`, when following them as written leaves the CA open to misuse, for example
@@ -27,9 +29,11 @@ In scope:
 
 Out of scope:
 
-- vulnerabilities in step-ca, step-kms-plugin, step-intune, cert-manager, step-issuer, External
+- vulnerabilities in step-ca, step-kms-plugin, step-intune, step-ocsp, cert-manager, step-issuer, External
   Secrets, Kubernetes, AWS services or Microsoft Intune: report those to their maintainers
-  (step-intune has its own [security policy](https://github.com/KerckhoffsLabs/step-intune/blob/main/SECURITY.md)).
+  (step-intune and step-ocsp have their own security policies:
+  [step-intune](https://github.com/KerckhoffsLabs/step-intune/blob/main/SECURITY.md),
+  [step-ocsp](https://github.com/KerckhoffsLabs/step-ocsp/blob/main/SECURITY.md)).
   A vulnerable version pinned here that this project should move off is in scope;
 - the local development setup (`docs/dev/`, the charts' `env/local/` values, `images/intune-mock`),
   which uses fake credentials and a mock that accepts any challenge by design and is never

@@ -203,6 +203,14 @@ password when it starts. If you sync the password some other way
 (for example External Secrets from Secrets Manager into `step-ca-db`), only the Secret's name and
 key matter to the chart.
 
+**With OCSP** (`ocsp_enabled = true` in `terraform/step-ca`, [ocsp.md](ocsp.md)), the OCSP
+responder, step-ocsp, reads this database with a second role, `stepocsp`. Terraform generates its
+password into Secrets Manager (`step-ca/db-stepocsp`, output `db_stepocsp_secret_arn`) the same
+way. The role may only `SELECT` the issued and revoked certificates (`x509_certs`,
+`revoked_x509_certs`): no writes, no other table. Create it once step-ca has created its tables,
+in `psql` as above, with its Secret `step-ocsp-db`
+([ocsp.md](ocsp.md#3-the-database-role) step 3).
+
 ## 5. Image pull secret (private GHCR package only)
 
 Skip this if the image is public. Otherwise, with a GitHub token that has `read:packages`, and

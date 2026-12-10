@@ -106,7 +106,7 @@ How to choose:
 - **Signers.** The key policies deny signing to every principal but step-ca (intermediate only) and
   `ca_key_signer_arns`, even one whose IAM policy allows `kms:*`: an administrator can manage the
   keys, not sign certificates with them. List the role you run this ceremony, the intermediate's
-  renewal and Intune's RA certificate with. Give the role's ARN, not the `assumed-role` session ARN
+  renewal, Intune's RA certificate and the OCSP responder certificate with. Give the role's ARN, not the `assumed-role` session ARN
   `aws sts get-caller-identity` prints; for an IAM Identity Center permission set, a wildcard
   matches its generated role (`arn:aws:iam::<account>:role/aws-reserved/sso.amazonaws.com/*/AWSReservedSSO_PkiAdmin_*`).
   A wrong list blocks only signing: fix it and apply again.
@@ -252,6 +252,19 @@ The environment guides show the full command:
 
 Keep `root_ca.crt`, `intermediate_ca.crt`, `provisioners.json` and the key IDs somewhere safe
 (they're not secret, but you need them for upgrades). Clients get `root_ca.crt` to trust the CA.
+
+## 7. Optional: the OCSP responder certificate
+
+For OCSP ([ocsp.md](ocsp.md)), the intermediate also issues a **responder certificate** for a third
+KMS key, `alias/step-ca-ocsp`, which `terraform/step-ca` creates with `ocsp_enabled = true`. It's
+part of the same kind of ceremony, with the same signer credentials: a `step certificate create`
+with `--kms "$KMS" --key "$OCSP_KEY_URI"` for the OCSP key and `--ca-key "$INT_KEY_URI"` for the
+intermediate, and a template that gives it the OCSP Signing extended key usage. It's valid one year
+and renewed yearly with the same key. The commands are in
+[ocsp.md](ocsp.md#2-the-responder-certificate); `step-ocsp`'s chart takes `ocsp.crt`.
+
+Only step-ocsp's role may sign with the OCSP key. Your role needs only `kms:GetPublicKey` on it, for
+`step` to read the public key.
 
 ## Protect the root key (path A, production)
 

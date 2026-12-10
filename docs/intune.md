@@ -148,12 +148,14 @@ Work in the PKI directory from pki-setup.md (`cd $PKI`) and set:
 ```bash
 PKI_HOST=pki.example.com
 CRL_URL=http://$PKI_HOST/crl
+OCSP_URL=http://$PKI_HOST/ocsp    # only with the OCSP responder (ocsp.md)
 KMS="awskms:region=$AWS_REGION"
 DEVICE_CERT_DAYS=365        # device certificates' lifetime in days: 7, 30, 365, ...
 ```
 
-`CRL_URL` is the certificate revocation list's address. It goes into every certificate, so the
-hostname has to stay the same for their whole lifetime.
+`CRL_URL` is the certificate revocation list's address, and `OCSP_URL` the OCSP responder's
+([ocsp.md](ocsp.md)). They go into every certificate, so the hostname has to stay the same for
+their whole lifetime.
 
 `DEVICE_CERT_DAYS` is how long device certificates last, in days. Choose it with the SCEP profile
 in Intune: set the profile's validity period to the same value (see `--x509-default-dur` below).
@@ -271,6 +273,7 @@ cat > scep.tpl <<EOF
   "keyUsage": ["digitalSignature"],
 {{- end }}
   "extKeyUsage": ["clientAuth"],
+  "ocspServer": ["$OCSP_URL"],
   "crlDistributionPoints": ["$CRL_URL"]
 }
 EOF
@@ -312,8 +315,9 @@ jq --rawfile tpl scep.tpl \
   empty key; the bridge recognizes step-ca by its client certificate instead (step 6).
 - `options.x509.template`: certificates are for client authentication only, and carry the CRL's
   address. step-ca's default would also make them TLS server certificates, for whatever names
-  Intune approves. Without `crl.enabled`, drop the `crlDistributionPoints` line. A change applies
-  to certificates issued from then on.
+  Intune approves. Without `crl.enabled`, drop the `crlDistributionPoints` line; without the OCSP
+  responder ([ocsp.md](ocsp.md)), the `ocspServer` line. A change applies to certificates issued
+  from then on.
 - `claims`: device certificates last `$DEVICE_CERT_DAYS` days. step-ca reads durations in hours at
   most (`8760h`, not `365d`), hence `* 24`. Intune doesn't send the SCEP profile's validity period
   to a third-party CA: without these claims step-ca gives its default, 24 hours, whatever the
@@ -630,8 +634,9 @@ Intune asks for the same revocation later, the CronJob reports it as done.
 
 Either way, step-ca publishes a new CRL at once (`generateOnRevoke`), and otherwise renews it
 before it expires. A checker that already downloaded the previous CRL may keep using it until its
-`nextUpdate`, so a revocation can take up to `crl.cacheDuration` to be seen everywhere. A revoked
-certificate can't be renewed.
+`nextUpdate`, so a revocation can take up to `crl.cacheDuration` to be seen everywhere. With the
+OCSP responder ([ocsp.md](ocsp.md)), a checker that asks it sees the revocation within 15 minutes.
+A revoked certificate can't be renewed.
 
 The intermediate certificate carries no CRL address: only device certificates do. A checker set to
 require revocation information for the whole chain (some VPN or RADIUS servers can be) would also

@@ -639,6 +639,146 @@ delete the four Secrets (`step-intune-tls`, `intune-mock-tls`, `step-intune-secr
 `step-intune-revoke`), remove the two provisioners (`intune` and `intune-revoke`) from
 `$PKI/provisioners.json`, and upgrade step-ca.
 
+## OCSP
+
+This runs the OCSP responder of [ocsp.md](ocsp.md), step-ocsp (`helm/step-ocsp`), on the PKI
+hostname `pki.kerckhoffslabs.local`, and has `openssl ocsp` check a certificate before and after
+its revocation. It's the production setup, with the image built locally.
+
+It needs the PKI hostname's load balancer, which step-ocsp joins: [SCEP with the Intune
+mock](#scep-with-the-intune-mock) up to its step 3 at least. Step 4 of this guide already created
+step-ocsp's AWS resources: `ocsp_enabled = true` is in `terraform/step-ca/env/local/terraform.tfvars`.
+Every command below runs with `floci.env` sourced.
+
+### 1. Build the step-ocsp image
+
+From the repository root:
+
+```bash
+REGISTRY=$ACCOUNT_ID.dkr.ecr.$AWS_REGION.localhost:4566
+aws ecr create-repository --repository-name step-ocsp
+docker build -t $REGISTRY/step-ocsp:dev images/step-ocsp
+docker push $REGISTRY/step-ocsp:dev
+```
+
+The build fetches step-ocsp's pinned commit from GitHub and runs its unit tests.
+
+### 2. The responder certificate
+
+In `~/step-ca-local`, read the OCSP key's URI from Terraform, then issue the responder certificate
+as in [ocsp.md](ocsp.md#2-the-responder-certificate) step 2, with your administrator's credentials:
+
+```bash
+cd ~/step-ca-local
+echo "export OCSP_KEY_URI=$(terraform -chdir=$REPO/terraform/step-ca output -raw ocsp_key_uri)" >> floci.env
+. ./floci.env
+KMS="awskms:region=$AWS_REGION"
+cat > ocsp.tpl <<'EOF'
+{
+  "subject": {{ toJson .Subject }},
+  "keyUsage": ["digitalSignature"],
+  "extKeyUsage": ["ocspSigning"],
+  "extensions": [{"id": "1.3.6.1.5.5.7.48.1.5", "value": "BQA="}]
+}
+EOF
+step certificate create "Example Corp OCSP Responder" ocsp.crt --template ocsp.tpl \
+  --kms "$KMS" --key "$OCSP_KEY_URI" \
+  --ca intermediate_ca.crt --ca-kms "$KMS" --ca-key "$INT_KEY_URI" \
+  --not-after 8760h
+step certificate inspect ocsp.crt | grep -A1 -E 'Extended Key Usage|OCSP No Check'
+```
+
+It shows `OCSP Signing` and `OCSP No Check`.
+
+### 3. The database role
+
+As in [ocsp.md](ocsp.md#3-the-database-role) step 3. Show the master and `stepocsp` passwords,
+then connect as the master user:
+
+```bash
+aws secretsmanager get-secret-value --query SecretString --output text \
+  --secret-id "$(terraform -chdir=$REPO/terraform/step-ca output -raw db_master_secret_arn)" \
+  | jq -r .password
+aws secretsmanager get-secret-value --query SecretString --output text \
+  --secret-id "$(terraform -chdir=$REPO/terraform/step-ca output -raw db_stepocsp_secret_arn)"
+kubectl run psql --rm -it --image=postgres:18 --restart=Never -- \
+  psql "host=$RDS_HOST user=postgres dbname=postgres sslmode=require"
+```
+
+```sql
+CREATE ROLE stepocsp LOGIN;
+\password stepocsp
+GRANT CONNECT ON DATABASE stepca TO stepocsp;
+\c stepca
+GRANT SELECT ON x509_certs, revoked_x509_certs TO stepocsp;
+```
+
+Give step-ocsp the password:
+
+```bash
+kubectl create secret generic step-ocsp-db --from-file=password=<(
+  aws secretsmanager get-secret-value --query SecretString --output text \
+    --secret-id "$(terraform -chdir=$REPO/terraform/step-ca output -raw db_stepocsp_secret_arn)" \
+  | tr -d '\n')
+```
+
+### 4. Install step-ocsp
+
+From the repository root:
+
+```bash
+helm install step-ocsp helm/step-ocsp -f helm/step-ocsp/env/local/values.yaml \
+  --set db.host="$RDS_HOST" \
+  --set kms.key="$OCSP_KEY_URI" \
+  --set-file certificates.responder=$PKI/ocsp.crt \
+  --set-file certificates.issuer=$PKI/intermediate_ca.crt
+kubectl rollout status deployment/step-ocsp
+kubectl logs deployment/step-ocsp | grep starting
+kubectl get ingress step-ocsp step-ca-crl
+```
+
+`helm/step-ocsp/env/local/values.yaml` runs two replicas with the `dev` image, verifies the
+database's certificate with Floci's CA (the `rds-ca-bundle` ConfigMap), and joins step-ca's load
+balancer group, `step-ca`, with the same scheme as step-ca's local Ingresses. Both Ingresses show
+the same address: `/etc/hosts` already names it `pki.kerckhoffslabs.local`.
+
+As for step-ca, the load balancer targets the node (`instance`), through the Service's NodePorts:
+the HTTP port, and the health port at `30081`. That health check goes through kube-proxy, which
+picks any pod, so it doesn't take a single failing or draining pod out of the load balancer, as
+production's `ip` targets do. Local only.
+
+### 5. Check, revoke, check again
+
+Get a certificate with the `ops` provisioner, and ask the responder about it:
+
+```bash
+cd ~/step-ca-local
+step ca certificate ocsp-test.local ocsp-test.crt ocsp-test.key --provisioner ops
+openssl ocsp -issuer intermediate_ca.crt -cert ocsp-test.crt \
+  -url http://pki.kerckhoffslabs.local/ocsp -CAfile root_ca.crt
+```
+
+It prints `Response verify OK` and `ocsp-test.crt: good`, after `WARNING: no nonce in response`
+(step-ocsp ignores nonces). Revoke the certificate and ask again, with no restart:
+
+```bash
+SERIAL=$(step certificate inspect ocsp-test.crt --format json | jq -r .serial_number)
+step ca revoke --reason "OCSP check" $SERIAL
+openssl ocsp -issuer intermediate_ca.crt -cert ocsp-test.crt \
+  -url http://pki.kerckhoffslabs.local/ocsp -CAfile root_ca.crt
+```
+
+It now prints `ocsp-test.crt: revoked`, with the time and reason. `step ca revoke` asks for the
+`ops` password. The device certificate revoked in the SCEP section's step 9 shows `revoked` too
+(`-cert device/device.crt`). Each request is in step-ocsp's log:
+
+```bash
+kubectl logs deployment/step-ocsp | grep 'ocsp request'
+```
+
+To clean up this part: `helm uninstall step-ocsp`, `kubectl delete secret step-ocsp-db`, and in
+`psql` as the master user, `DROP OWNED BY stepocsp;` in `stepca`, then `DROP ROLE stepocsp;`.
+
 ## Connect to the database
 
 From a pod, as step-ca's database user; `psql` asks for the password in the `step-ca-db` Secret:
@@ -704,7 +844,7 @@ keys in `floci_floci-data`, the cluster, the database and the registry in `floci
 ## Cleanup
 
 ```bash
-helm uninstall step-intune step-ca --ignore-not-found
+helm uninstall step-ocsp step-intune step-ca --ignore-not-found
 until [ "$(aws elbv2 describe-load-balancers --query 'length(LoadBalancers)')" = 0 ]; do sleep 5; done
 helm uninstall aws-load-balancer-controller -n kube-system
 sudo sed -i '/ \(ca\|pki\)\.kerckhoffslabs\.local$/d' /etc/hosts
@@ -718,7 +858,8 @@ stop Floci and delete its volumes, then the working directory.
 
 ```bash
 cd $REPO
-terraform -chdir=$REPO/terraform/step-ca state rm aws_kms_key.intermediate 'aws_kms_key.root[0]'
+terraform -chdir=$REPO/terraform/step-ca state rm aws_kms_key.intermediate 'aws_kms_key.root[0]' \
+  'aws_kms_key.ocsp[0]'
 terraform -chdir=$REPO/terraform/step-ca destroy -var-file=env/$TF_ENV/terraform.tfvars
 terraform -chdir=$REPO/terraform/eks destroy -var-file=env/$TF_ENV/terraform.tfvars
 docker ps -aq --filter name=floci-aws- | xargs -r docker rm -f
@@ -729,7 +870,7 @@ docker logout $ACCOUNT_ID.dkr.ecr.$AWS_REGION.localhost:4566
 rm -rf ~/step-ca-local
 ```
 
-`terraform destroy` refuses to delete the CA keys (`prevent_destroy`), so the first command makes
+`terraform destroy` refuses to delete the CA keys and the OCSP key (`prevent_destroy`), so the first command makes
 Terraform forget them; they go with Floci's volume. **Local only:** never do this in production,
 where `prevent_destroy` is what keeps a mistake from deleting the CA. step-ca goes before the
 cluster: its database's security group refers to the cluster's.
