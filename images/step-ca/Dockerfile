@@ -1,4 +1,4 @@
-FROM cgr.dev/chainguard/wolfi-base:latest@sha256:cc7d4006ee760d035bbfb8475cabbed324d2ee400bfce8972742a318608d31fd AS go
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:bfabb3bc945076de490603cd5bd0592c5cc1ae32b5f98450816754a08bd0ab3b AS go
 
 RUN apk add --no-cache go-1.27 git
 
@@ -26,7 +26,7 @@ RUN CGO_ENABLED=0 go build -trimpath \
     -ldflags="-s -w -X github.com/smallstep/step-kms-plugin/cmd.Version=${STEP_KMS_PLUGIN_VERSION}" \
     -o /step-kms-plugin .
 
-FROM cgr.dev/chainguard/static:latest@sha256:218b3cb8fca3cd3a092905bf31228eaa4f1f9e5c3034ebfb3939e2661b2fec44
+FROM cgr.dev/chainguard/static:latest@sha256:9616212efb30553fb3426d2ce6dc82ff0c0199b209052683a76401331b654b80
 COPY --from=build /step-ca /usr/local/bin/step-ca
 COPY --from=build-kms-plugin /step-kms-plugin /usr/local/bin/step-kms-plugin
 USER nonroot:nonroot
