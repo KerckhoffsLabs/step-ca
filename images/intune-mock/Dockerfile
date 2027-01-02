@@ -2,7 +2,7 @@
 # For local development and tests only (docs/local-development.md); never deploy it in production.
 # CI builds it to keep it working, but releases don't publish it: build it where you need it.
 # Keep STEP_INTUNE_COMMIT the same as in images/step-intune, so the mock matches the bridge.
-FROM cgr.dev/chainguard/wolfi-base:latest@sha256:0832f44406b8c9adac5783a829e2cae1daa7a7f32f56e61135f13151995385fc AS build
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:b21adfae7b9dbb0d111b082ad484b38ec007d86b3bdc5b67b2bdeafbeebb82d1 AS build
 
 RUN apk add --no-cache go-1.27 git
 
